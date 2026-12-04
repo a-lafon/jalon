@@ -87,6 +87,17 @@ func TestAdviceNotFollowed(t *testing.T) {
 	}
 }
 
+// TestAdviceMootIsCarried checks that an advice a compaction made moot stays
+// unlinked, like a missed one, and keeps its flag for the report.
+func TestAdviceMootIsCarried(t *testing.T) {
+	p := advisedParent()
+	p.Advices[0].Rendered, p.Advices[0].Moot = false, true
+	im := Impacts([]transcript.Conversation{p})
+	if len(im.Advices) != 1 || !im.Advices[0].Moot || im.Advices[0].FollowedBy != "" {
+		t.Errorf("advices = %+v, want one moot advice", im.Advices)
+	}
+}
+
 // TestAdviceNeverShown checks the worst case of the audit: the handoff was
 // written, but no message of the turn held the section, so nobody saw the
 // advice and the reset that followed is not its doing.

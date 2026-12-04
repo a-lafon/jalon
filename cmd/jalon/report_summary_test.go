@@ -72,3 +72,15 @@ func TestContextReportSummaryOnly(t *testing.T) {
 		t.Errorf("want the summary and no section:\n%s", report)
 	}
 }
+
+func TestMootAdviceIsNotNeverShown(t *testing.T) {
+	im := ctxreport.Impact{Advices: []ctxreport.GivenAdvice{{Rendered: true}, {}, {Moot: true}}}
+	if got := missedAdvices(im); got != 1 {
+		t.Errorf("missedAdvices = %d, want 1: the moot one is not missed", got)
+	}
+	var out bytes.Buffer
+	printImpact(&out, im)
+	if !strings.Contains(out.String(), "never shown 1 (") || !strings.Contains(out.String(), "; moot 1 (") {
+		t.Errorf("impact line = %q, want 1 never shown and 1 moot", out.String())
+	}
+}

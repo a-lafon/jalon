@@ -178,13 +178,16 @@ func printImpact(out io.Writer, im ctxreport.Impact) {
 	fmt.Fprintln(out, "\nImpact (transcripts; estimates)")
 	followed := map[string]int{}
 	var leads []float64
-	missed, versions := 0, map[string]int{}
+	missed, moot, versions := 0, 0, map[string]int{}
 	for _, a := range im.Advices {
 		if a.FollowedBy != "" {
 			followed[a.FollowedBy]++
 			leads = append(leads, float64(a.Lead))
 		}
-		if !a.Rendered {
+		switch {
+		case a.Moot:
+			moot++
+		case !a.Rendered:
 			missed++
 		}
 		versions[a.Version]++
@@ -194,7 +197,11 @@ func printImpact(out io.Writer, im ctxreport.Impact) {
 	if len(leads) > 0 {
 		fmt.Fprintf(out, "; lead p50 %s", cli.Plural(int(ctxreport.Distribution(leads).P50), "turn"))
 	}
-	fmt.Fprintf(out, "; never shown %d (no reply gave the Jalon section before the next advice: no reset is linked to them)\n", missed)
+	fmt.Fprintf(out, "; never shown %d (no reply gave the section, the handoff's path or a compact line before the next advice: no reset is linked to them)", missed)
+	if moot > 0 {
+		fmt.Fprintf(out, "; moot %d (a compaction came before any reply)", moot)
+	}
+	fmt.Fprintln(out)
 	if len(im.Advices) > 0 {
 		fmt.Fprintf(out, "  given by %s (the version of each session's last advice)\n", versionCounts(versions))
 	}
