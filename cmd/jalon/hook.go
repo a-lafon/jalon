@@ -179,9 +179,8 @@ Then give, before any file you write, `
 const adviseAskedPrefix = "Jalon: advice asked"
 
 // reminderPrefix starts the stop hook's reason when the reply lacks the section
-// asked at the start of the turn. The context report tells it from an advice
-// by its prefix, so a reminder never counts as a second advice.
-const reminderPrefix = "Jalon: reminder"
+// the advice of the turn asked for.
+const reminderPrefix = advisor.ReminderPrefix
 
 const hookUsage = `usage: jalon hook prompt|stop [-client name] [-config path]`
 
@@ -309,8 +308,9 @@ func runPromptHook(ctx context.Context, args []string, stdin io.Reader, out io.W
 // runStopHook works as a client's stop hook (Claude Code's Stop), run when the
 // model ends a turn that a person's prompt started. It blocks the end of the
 // turn once, so the model adds the section, when the reply lacks the section
-// the prompt hook asked for, or when the context crossed the threshold during
-// the turn. Like the prompt hook, it never fails the turn.
+// an advice of the turn asked for, or when the context crossed the threshold
+// during the turn; after its own advice it may block once more, to remind.
+// Like the prompt hook, it never fails the turn.
 func runStopHook(ctx context.Context, args []string, stdin io.Reader, out io.Writer, now time.Time) error {
 	flags := flag.NewFlagSet("hook stop", flag.ContinueOnError)
 	configPath := flags.String("config", config.DefaultPath(), "path to the config file")
@@ -333,9 +333,7 @@ func runStopHook(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		return nil
 	}
 	ev, err := stopper.ReadStop(raw)
-	// Blocking once is enough: a model that ignores the reason costs one more
-	// request, never a loop.
-	if err != nil || ev.Blocked || ev.ID == "" || !advisor.SafeSessionID(ev.Session) {
+	if err != nil || ev.ID == "" || !advisor.SafeSessionID(ev.Session) {
 		return nil
 	}
 
@@ -344,10 +342,12 @@ func runStopHook(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		if err != nil {
 			return nil
 		}
-		// Only a turn the prompt hook saw start from a person's prompt: not one
-		// a notice or another session started.
+		// Only a turn the prompt hook saw start from a person's prompt, not one a
+		// notice or another session started, or the turn the last advice was given
+		// at: a prompt queued while the model works runs the prompt hook within
+		// that turn.
 		st, ok := advisor.Load(dir, ev.Session)
-		if !ok || st.Prompt != ev.ID {
+		if !ok || st.Prompt != ev.ID && st.AdvisedPrompt != ev.ID {
 			return nil
 		}
 		cfg, loaded := loadConfig(flags, *configPath)
@@ -380,11 +380,16 @@ func runStopHook(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 			// The handoff file is written after the section, so the turn need not
 			// end with it: reminding then would show the user a second section.
 			// One read for both, in place of the typed one the block needs anyway.
-			if turn := adapter.ReadTail(ev.Prompt, ev.ID, true, false, ""); turn.Section || !turn.Typed {
+			// The model is reminded once per turn: after the stop hook's own
+			// advice, which blocked the turn, it may go on to its work or a queued
+			// prompt and end with neither the section nor the lines; a turn whose
+			// record shows no advice is never reminded after a block.
+			turn := adapter.ReadTail(ev.Prompt, ev.ID, true, false, "")
+			if turn.Section || !turn.Typed || turn.Reminded || ev.Blocked && !turn.Advised {
 				return nil
 			}
 			reason := reminderPrefix + ", context at " + cli.TokensK(float64(st.LastAdvised)) +
-				" tokens: no message of this turn gave the section asked at its start. Do not repeat your answer.\n"
+				" tokens: no message of this turn gave the section the advice asked for. Do not repeat your answer.\n"
 			if written != "" {
 				reason += "The handoff " + filepath.Join(handoffDir, written) + " is already written: do not write another file, give the section with its lines to copy for it.\n"
 			}
@@ -399,6 +404,11 @@ func runStopHook(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 			return reply
 		}
 
+		// Blocking once is enough: a model that ignores the reason costs one more
+		// request, never a loop.
+		if ev.Blocked {
+			return nil
+		}
 		tail := adapter.ReadTail(ev.Prompt, "", false, false, st.Prompt)
 		st, ok = measure(dir, adapter, ev.Prompt, tail, cfg, now)
 		if !ok {

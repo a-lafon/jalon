@@ -131,6 +131,10 @@ var (
 	resultMark  = []byte(`"tool_result"`)
 	useMark     = []byte(`"tool_use"`)
 	sectionMark = []byte(advisor.SectionMark)
+	// An advice or a reminder is the text of an attachment entry: a JSON string
+	// that starts with its prefix.
+	adviceMark   = []byte(`"` + advisor.MessagePrefix)
+	reminderMark = []byte(`"` + advisor.ReminderPrefix)
 )
 
 // scanTail scans the lines of buf from the end, until the size, the compaction
@@ -160,6 +164,8 @@ func scanTail(buf []byte, promptID string, typed, collect bool, since string, de
 		lookSize := !sized && (bytes.Contains(line, usageMark) || bytes.Contains(line, compactMark))
 		lookTyped := typed && !tail.Typed && bytes.Contains(line, humanMark)
 		lookSection := section && bytes.Contains(line, sectionMark)
+		lookAdvised := section && !tail.Advised && bytes.Contains(line, adviceMark)
+		lookReminded := section && !tail.Reminded && bytes.Contains(line, reminderMark)
 		lookBoundary := (boundary || collect) && bytes.Contains(line, compactMark)
 		// The prompt the search stops at is a typed one, like the one typed looks for.
 		lookSince := boundary && since != "" && bytes.Contains(line, humanMark)
@@ -167,7 +173,7 @@ func scanTail(buf []byte, promptID string, typed, collect bool, since string, de
 		// Scanning backwards, a result is met before the call it answers, and
 		// one that did not make the list is never named.
 		lookUse := collect && len(tail.Outputs) > 0 && bytes.Contains(line, useMark)
-		if !lookSize && !lookTyped && !lookSection && !lookBoundary && !lookSince && !lookResult && !lookUse {
+		if !lookSize && !lookTyped && !lookSection && !lookAdvised && !lookReminded && !lookBoundary && !lookSince && !lookResult && !lookUse {
 			continue
 		}
 		var e tailEntry
@@ -183,6 +189,10 @@ func scanTail(buf []byte, promptID string, typed, collect bool, since string, de
 		// Apart, since the entry that gave the section often carries the size too.
 		if lookSection && e.Type == "assistant" && !e.IsSidechain && messageSection(e.Message.Content) {
 			tail.Section, section = true, false
+		}
+		if e.Type == "attachment" && !e.IsSidechain {
+			tail.Advised = tail.Advised || lookAdvised
+			tail.Reminded = tail.Reminded || lookReminded
 		}
 		// Apart too: the boundary entry carries the size, and the prompt the
 		// search stops at is the one typed matches.

@@ -49,6 +49,12 @@ type Tail struct {
 	// looked for only with a prompt ID, which bounds the turn, since the model
 	// gives the section before the handoff file and so need not end with it.
 	Section bool
+	// Advised and Reminded are true when an entry of the turn holds a Jalon
+	// advice, or the stop hook's reminder of one. They are looked for in the
+	// same part as Section, so both are seen or neither is: a stop hook that
+	// already blocked the turn reminds only when it sees the advice and no
+	// reminder, which a change of the record's format cannot turn into a loop.
+	Advised, Reminded bool
 	// Compacted is true when the record shows the conversation was compacted
 	// since the prompt the read was bounded at. It is bounded by what was read:
 	// a compaction further back than that, or than the part the client's record
