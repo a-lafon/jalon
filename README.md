@@ -73,7 +73,7 @@ See [handoffs](docs/handoffs.md#resuming).
 - **From handoff tools that act for you** ([claude-handoff](https://github.com/REMvisual/claude-handoff), [auto-handoff](https://github.com/obie/auto-handoff)): claude-handoff can replace the conversation with its handoff in place, and commits the handoff with the session's changes; auto-handoff writes a handoff on its own after 50 idle minutes. Jalon only advises: you type the reset, and it runs no command and commits nothing.
 - **From compaction helpers** ([compact-plus](https://github.com/u-ichi/compact-plus)), which improve what a compaction keeps: Jalon does not touch the compaction; it advises before one.
 
-Every figure here comes from my own sessions with one model: a hint, not a proof. `jalon context-report` replays the advice on your own transcripts, so you can check it against your history ([impact report](docs/impact-report.md)). Jalon makes no network call and no model call of its own: the advice, the handoff and its updates are requests of your own session, and the stop hook makes the model go on at most once per turn ([how it works](docs/how-it-works.md)).
+Every figure here comes from my own sessions with one model: a hint, not a proof. `jalon context-report` replays the advice on your own transcripts, so you can check it against your history ([impact report](docs/impact-report.md)). Jalon makes no network call and no model call of its own: the advice, the handoff and its updates are requests of your own session, and the stop hook makes the model go on at most once per turn, twice when its own advice is followed by a reminder ([how it works](docs/how-it-works.md)).
 
 ## Update
 

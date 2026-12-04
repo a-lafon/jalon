@@ -18,6 +18,11 @@ const (
 // advice given in the transcripts by it.
 const MessagePrefix = "Jalon: context at "
 
+// ReminderPrefix starts the stop hook's reason when the reply lacks the section
+// the advice of the turn asked for. The context report tells it from an advice
+// by its prefix, so a reminder never counts as a second advice.
+const ReminderPrefix = "Jalon: reminder"
+
 // SectionMark is the bold name the section the advice asks for starts with.
 const SectionMark = "**Jalon**"
 

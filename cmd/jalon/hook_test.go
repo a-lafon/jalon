@@ -1465,6 +1465,79 @@ func TestStopHookCrossedDuringTheTurn(t *testing.T) {
 	}
 }
 
+// stopContextLine is the transcript entry of the context a Stop hook made the
+// model go on with: Claude Code writes it once the hook blocked.
+func stopContextLine(reason string) string {
+	b, _ := json.Marshal(reason)
+	return `{"type":"attachment","isSidechain":false,"attachment":{"type":"hook_additional_context","content":[` + string(b) +
+		`],"hookName":"Stop","hookEvent":"Stop"}}` + "\n"
+}
+
+// After its own advice, the model went on to write the handoff and to answer a
+// prompt queued meanwhile, and ended the turn with neither the section nor the
+// lines to copy: the stop hook, already active, reminds it once.
+func TestStopHookRemindsOnceAfterItsOwnAdvice(t *testing.T) {
+	setUp := func(t *testing.T) (string, string, string) {
+		dir := useHome(t)
+		cfg := configWith(t, "context:\n  advise_tokens: 200000\n  advise_step_tokens: 150000\n")
+		repo := gitRepo(t)
+		appendTranscript(t, "s1", typedPrompt("p1"), assistantLine(67_000), assistantLine(150_000))
+		runPrompt(t, cfg, promptInput("s1", "p2", repo))
+		appendTranscript(t, "s1", typedPrompt("p2"), assistantLine(296_000))
+		out := parseStop(t, runStop(t, cfg, stopInput("s1", "p2", repo, "Done.", false)))
+		if !strings.HasPrefix(out.Reason, "Jalon: context at 296K tokens.") {
+			t.Fatalf("first stop = %+v, want the advice", out)
+		}
+		appendTranscript(t, "s1", stopContextLine(out.Reason), assistantLine(300_000), assistantLine(305_000))
+		return dir, repo, cfg
+	}
+
+	t.Run("reminded once", func(t *testing.T) {
+		_, repo, cfg := setUp(t)
+		out := parseStop(t, runStop(t, cfg, stopInput("s1", "p2", repo, "Je ne peux pas lancer ces commandes.", true)))
+		if !strings.HasPrefix(out.Reason, reminderPrefix+", context at 296K tokens: ") ||
+			!strings.Contains(out.Reason, "the section the advice asked for") {
+			t.Fatalf("second stop = %+v, want a reminder", out)
+		}
+		appendTranscript(t, "s1", stopContextLine(out.Reason), assistantLine(306_000))
+		if got := runStop(t, cfg, stopInput("s1", "p2", repo, "Toujours pas de section.", true)); got != "" {
+			t.Errorf("third stop output = %q, want nothing: one reminder per turn", got)
+		}
+	})
+
+	// A prompt queued while the model worked ran the prompt hook within the
+	// turn and moved the recorded prompt on.
+	t.Run("after a queued prompt", func(t *testing.T) {
+		dir, repo, cfg := setUp(t)
+		runPrompt(t, cfg, promptInput("s1", "p3", repo))
+		if st, _ := advisor.Load(dir, "s1"); st.Prompt != "p3" || st.AdvisedPrompt != "p2" {
+			t.Fatalf("state = %+v, want prompt p3, advised at p2", st)
+		}
+		out := parseStop(t, runStop(t, cfg, stopInput("s1", "p2", repo, "Je ne peux pas lancer ces commandes.", true)))
+		if !strings.HasPrefix(out.Reason, reminderPrefix) {
+			t.Errorf("stop = %+v, want a reminder", out)
+		}
+	})
+
+	t.Run("lines to copy given", func(t *testing.T) {
+		dir, repo, cfg := setUp(t)
+		st, _ := advisor.Load(dir, "s1")
+		written := writeHandoff(t, repo, st.Proposed+"-dbt-backfill.md")
+		last := "```\n/clear\n/jalon-resume " + written + "\n```"
+		if got := runStop(t, cfg, stopInput("s1", "p2", repo, last, true)); got != "" {
+			t.Errorf("output = %q, want nothing", got)
+		}
+	})
+
+	t.Run("section given", func(t *testing.T) {
+		_, repo, cfg := setUp(t)
+		appendTranscript(t, "s1", sectionLine(), assistantLine(307_000))
+		if got := runStop(t, cfg, stopInput("s1", "p2", repo, "Le fichier de reprise est écrit.", true)); got != "" {
+			t.Errorf("output = %q, want nothing", got)
+		}
+	})
+}
+
 // The section lands in seconds, the handoff file takes about two minutes: a
 // user who types during the write must already have seen the advice.
 func TestStopHookAsksForTheSectionBeforeTheFile(t *testing.T) {
