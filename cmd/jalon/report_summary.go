@@ -89,7 +89,7 @@ func printSummary(out io.Writer, title string, im ctxreport.Impact, sim ctxrepor
 	fmt.Fprintf(out, "  Ignored: %d of %s were followed by no reset although the conversation went on; %d more ended at the advice (Advices no reset followed)\n",
 		ignored, cli.Plural(len(sim.Advices), "advice"), ended)
 	if missed := missedAdvices(im); missed > 0 {
-		fmt.Fprintf(out, "  Never shown: %d of %s the hook gave never got their Jalon section, so you never saw them; no reset is credited to them (Impact)\n",
+		fmt.Fprintf(out, "  Never shown: %d of %s the hook gave got no reply with their section, their handoff's path or a compact line, so you never saw them; no reset is credited to them (Impact)\n",
 			missed, cli.Plural(len(im.Advices), "advice"))
 	}
 
@@ -172,12 +172,13 @@ func unfollowedSplit(unfollowed []ctxreport.Advice) (ignored, ended int) {
 	return ignored, ended
 }
 
-// missedAdvices is the number of advices the hook gave whose turn did not end
-// with the section: nobody saw them.
+// missedAdvices is the number of advices the hook gave that no reply passed on
+// before the next advice or a compaction: nobody saw them. One a compaction
+// came before any reply to is moot, not missed.
 func missedAdvices(im ctxreport.Impact) int {
 	n := 0
 	for _, a := range im.Advices {
-		if !a.Rendered {
+		if !a.Rendered && !a.Moot {
 			n++
 		}
 	}

@@ -601,6 +601,84 @@ func TestAdviceRenderedOrNot(t *testing.T) {
 	}
 }
 
+// promptContext is the entry Claude Code records for the context a
+// UserPromptSubmit hook adds: the prompt hook's instruction, after its advice.
+func promptContext(uuid, ts, context string) string {
+	return fmt.Sprintf(`{"type":"attachment","uuid":%q,"timestamp":%q,"sessionId":"s1","attachment":{"type":"hook_additional_context","content":[%q],"hookName":"UserPromptSubmit","toolUseID":"t1","hookEvent":"UserPromptSubmit"}}`,
+		uuid, ts, context)
+}
+
+// proposing is the part of an advice's instruction that names the handoff to
+// write, as fillBody in cmd/jalon fills it in.
+const proposing = "2. Handoff: write\n   /p/.jalon/handoffs/2026-12-04/1016-yno504jm-<short-slug>.md, in the language the user writes in."
+
+// resumeLines are the lines to copy a model gives once it wrote the handoff.
+const resumeLines = "```\n/clear\n/jalon-resume /p/.jalon/handoffs/2026-12-04/1016-yno504jm-dbt-backfill.md\n```"
+
+func TestAdviceShownByItsResetLinesWithoutTheSection(t *testing.T) {
+	lines := []string{
+		humanText("2026-12-04T09:00:00Z", "first"),
+		assistant("2026-12-04T09:00:01Z", "m1", 1, 260000, 0, 5),
+		// The stop hook's advice holds its instruction.
+		stopContext("s1", "2026-12-04T09:00:02Z", "Jalon: context at 260K tokens. Your answer to the user is done and shown.\n"+proposing),
+		assistantSaying("2026-12-04T09:00:03Z", "m2", "Pour repartir d'une session neuve :\n\n"+resumeLines),
+		// The prompt hook's advice gives its instruction in the next attachment.
+		humanText("2026-12-04T09:10:00Z", "second"),
+		advice("p1", "2026-12-04T09:10:01Z", "Jalon: context at 410K tokens, a reset proposal follows the answer."),
+		promptContext("p1c", "2026-12-04T09:10:01Z", "Jalon: this conversation holds about 410K tokens.\n"+strings.ReplaceAll(proposing, "1016", "1110")),
+		assistantSaying("2026-12-04T09:10:02Z", "m3", "Fait.\n\n"+strings.ReplaceAll(resumeLines, "1016", "1110")),
+		// A compact line passes the advice on too.
+		humanText("2026-12-04T09:20:00Z", "third"),
+		advice("p2", "2026-12-04T09:20:01Z", "Jalon: context at 560K tokens, a reset proposal follows the answer."),
+		assistantSaying("2026-12-04T09:20:02Z", "m4", "Fait.\n\n```\n/compact keep the plan; drop the logs\n```"),
+		// The path of another handoff is not the one this advice proposed.
+		humanText("2026-12-04T09:30:00Z", "fourth"),
+		advice("p3", "2026-12-04T09:30:01Z", "Jalon: context at 710K tokens, a reset proposal follows the answer."),
+		promptContext("p3c", "2026-12-04T09:30:01Z", strings.ReplaceAll(proposing, "1016", "1130")),
+		assistantSaying("2026-12-04T09:30:02Z", "m5", "Done, as the handoff says:\n"+resumeLines),
+	}
+	c, err := NewReader().Read("/p/s1.jsonl", strings.NewReader(strings.Join(lines, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Advices) != 4 {
+		t.Fatalf("advices = %+v, want 4", c.Advices)
+	}
+	for i, want := range []bool{true, true, true, false} {
+		if a := c.Advices[i]; a.Rendered != want || a.Moot {
+			t.Errorf("advice %d = %+v, want rendered %v, not moot", i, a, want)
+		}
+	}
+	if got := c.Advices[1].Handoff; got != "2026-12-04/1110-yno504jm" {
+		t.Errorf("prompt advice's handoff = %q, want the one its instruction proposed", got)
+	}
+}
+
+func TestAdviceMootWhenACompactionCameBeforeAnyReply(t *testing.T) {
+	boundary := func(uuid, ts string) string {
+		return fmt.Sprintf(`{"type":"system","subtype":"compact_boundary","uuid":%q,"timestamp":%q,"compactMetadata":{"trigger":"auto","preTokens":339000}}`, uuid, ts)
+	}
+	lines := []string{
+		humanText("2026-12-01T20:24:00Z", "tu as bien ouvert les pr ?"),
+		// Claude Code compacts on the prompt the advice came with.
+		advice("a1", "2026-12-01T20:24:36Z", "Jalon: context at 339K tokens, a reset proposal follows the answer."),
+		boundary("c1", "2026-12-01T20:24:37Z"),
+		assistantSaying("2026-12-01T20:25:00Z", "m1", "Oui."),
+		// A reply that ignored the advice before the compaction: missed, not moot.
+		humanText("2026-12-01T21:00:00Z", "next"),
+		advice("a2", "2026-12-01T21:00:01Z", "Jalon: context at 300K tokens, a reset proposal follows the answer."),
+		assistantSaying("2026-12-01T21:00:02Z", "m2", "Done."),
+		boundary("c2", "2026-12-01T21:10:00Z"),
+	}
+	c, err := NewReader().Read("/p/s1.jsonl", strings.NewReader(strings.Join(lines, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Advices) != 2 || !c.Advices[0].Moot || c.Advices[0].Rendered || c.Advices[1].Moot || c.Advices[1].Rendered {
+		t.Errorf("advices = %+v, want the first moot, the second missed", c.Advices)
+	}
+}
+
 func TestAdviceRenderedInTheTurnAfterIt(t *testing.T) {
 	// A prompt typed while the model answers is recorded as its own turn before
 	// the advice, so the reply holding the section comes in the next turn.

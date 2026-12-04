@@ -3,7 +3,7 @@ Summary
   Saved: about 30.0M prompt tokens not re-read thanks to the 1 reset that followed a Jalon advice; 40.0M with all 2 resets, 40% of what would have been read (Impact; estimate: assumes the conversations would have gone on the same way)
   Late: 4 resets came 10 turns or more after the advice and read 16.6M prompt tokens past it, 2.0M each at p50, against 5K at p50 for the 2 taken within one turn (Simulated advice before each reset)
   Ignored: 1 of 9 advices were followed by no reset although the conversation went on; 1 more ended at the advice (Advices no reset followed)
-  Never shown: 1 of 2 advices the hook gave never got their Jalon section, so you never saw them; no reset is credited to them (Impact)
+  Never shown: 1 of 2 advices the hook gave got no reply with their section, their handoff's path or a compact line, so you never saw them; no reset is credited to them (Impact)
   Subagents: 2 of 6 went past +200,000 tokens and read 38% of the subagents' prompt tokens; the hooks do not advise subagents (Subagents)
   Starting size: 25% of the prompt tokens read by the conversations that started in the window, which no reset removes; most of it in ~/alpha, 4.0M there (p50 55K) (Starting size)
   Cold returns: 3 typed prompts after a pause found the cache expired and sent 3% of the prompt tokens read in the window without reading them from it (Returns after a pause)

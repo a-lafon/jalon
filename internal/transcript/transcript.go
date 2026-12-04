@@ -78,10 +78,20 @@ type Advice struct {
 	// was given at, or the turn whose end it was given at. Request is the number
 	// of requests made before it.
 	Turn, Request int
-	// Rendered is set when an assistant message after it held the recommendation
-	// section the advice asked for, before the next advice or compaction. When
-	// it is not, the user never saw the advice.
+	// Rendered is set when an assistant message after it, before the next advice
+	// or compaction, held the recommendation section the advice asked for, the
+	// path of the handoff it proposed, or a compact line: the reset the advice
+	// recommends reached the user, with or without its section. When it is not,
+	// the user never saw the advice.
 	Rendered bool
+	// Moot is set when a compaction came before any assistant text answered
+	// the advice: the compaction took its place, so it was not missed.
+	Moot bool
+	// Handoff is the handoff name prefix the advice proposed, with its day
+	// folder (2026-12-04/1016-yno504jm), "" when its text was not found.
+	Handoff string
+	// replied is set once an assistant message with text came after it.
+	replied bool
 }
 
 // Resume is a prompt that resumes from a handoff file.
@@ -417,6 +427,7 @@ func (r *Reader) add(conv *Conversation, pending **Turn, lastMessageID *string, 
 	if e.SessionID != "" && !e.IsSidechain && !slices.Contains(conv.Sessions, e.SessionID) {
 		conv.Sessions = append(conv.Sessions, e.SessionID)
 	}
+	noteAdviceBody(conv, e)
 	switch {
 	case e.Type == "attachment" && isAdvice(e):
 		if e.IsSidechain || e.UUID == "" || tsErr != nil || r.seen[e.UUID] {
@@ -431,7 +442,8 @@ func (r *Reader) add(conv *Conversation, pending **Turn, lastMessageID *string, 
 		if e.Attachment.HookEvent == "Stop" && *pending == nil {
 			turn = max(turn-1, 0)
 		}
-		conv.Advices = append(conv.Advices, Advice{UUID: e.UUID, Time: ts, Turn: turn, Request: len(conv.Requests)})
+		conv.Advices = append(conv.Advices, Advice{UUID: e.UUID, Time: ts, Turn: turn, Request: len(conv.Requests),
+			Handoff: proposedHandoff(attachmentText(e))})
 	case e.Type == "system" && e.Subtype == "compact_boundary":
 		if e.CompactMetadata == nil || e.UUID == "" || tsErr != nil {
 			r.Coverage.Skipped++
@@ -445,6 +457,11 @@ func (r *Reader) add(conv *Conversation, pending **Turn, lastMessageID *string, 
 		r.Coverage.Compactions++
 		r.Coverage.Interpreted++
 		*pending = nil
+		// A compaction before any answer to the advice, as when the client
+		// compacts on the advised prompt, makes it moot rather than missed.
+		if n := len(conv.Advices); n > 0 && !conv.Advices[n-1].Rendered && !conv.Advices[n-1].replied {
+			conv.Advices[n-1].Moot = true
+		}
 		conv.Compactions = append(conv.Compactions, Compaction{
 			UUID: e.UUID, Time: ts, Trigger: e.CompactMetadata.Trigger, PreTokens: e.CompactMetadata.PreTokens,
 			AfterTurns: len(conv.Turns), AfterRequests: len(conv.Requests), AfterBlocks: len(conv.Blocks),
@@ -494,9 +511,7 @@ func (r *Reader) add(conv *Conversation, pending **Turn, lastMessageID *string, 
 		}
 		conv.Blocks = append(conv.Blocks, block)
 		conv.Writes = append(conv.Writes, handoffWrites(m.Content, ts)...)
-		if hasSection(m.Content) {
-			markRendered(conv)
-		}
+		noteReply(conv, m.Content)
 		if m.Usage == nil || (m.ID != "" && m.ID == *lastMessageID) {
 			return // a content block of a request already counted
 		}
@@ -544,14 +559,20 @@ func isAdvice(e entry) bool {
 	return false
 }
 
-// markRendered records that the last advice got its section. The advice asks
-// for it in the reply of the turn it lands in, but a prompt typed while the
-// model answers is recorded as a turn of its own before the advice, so the
-// reply carrying the section belongs to the turn after the one the advice is
-// numbered at. The section is therefore counted for the last advice wherever
-// it comes, until the next advice or a compaction, which makes it moot,
-// replaces it: a section further away belongs to another advice, not this one.
-func markRendered(conv *Conversation) {
+// noteReply records what an assistant message did for the last advice: that
+// text answered it, and that the advice reached the user. The advice asks for
+// its section in the reply of the turn it lands in, but a prompt typed while
+// the model answers is recorded as a turn of its own before the advice, so the
+// reply carrying it belongs to the turn after the one the advice is numbered
+// at. It is therefore counted for the last advice wherever it comes, until the
+// next advice or a compaction, which makes it moot, replaces it: a reply
+// further away belongs to another advice, not this one.
+//
+// The advice reached the user when the message holds its section, the path of
+// the handoff it proposed, or a compact line. A model often writes the handoff
+// first and then gives only the lines to copy: the stop hook takes those lines
+// as the advice given, and so does the report.
+func noteReply(conv *Conversation, raw json.RawMessage) {
 	if len(conv.Advices) == 0 {
 		return
 	}
@@ -559,14 +580,86 @@ func markRendered(conv *Conversation) {
 	if n := len(conv.Compactions); n > 0 && conv.Compactions[n-1].Time.After(a.Time) {
 		return
 	}
-	a.Rendered = true
+	// Only a message that may give the advice is decoded once text answered it.
+	if a.Rendered || a.replied && !bytes.Contains(raw, []byte(advisor.SectionMark)) &&
+		!bytes.Contains(raw, []byte(handoffDir)) && !bytes.Contains(raw, []byte(compactCommand)) {
+		return
+	}
+	text := promptText(raw)
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	a.replied = true
+	a.Rendered = advisor.HasSection(text) ||
+		a.Handoff != "" && strings.Contains(text, handoffDir+a.Handoff+"-") ||
+		hasCompactLine(text)
 }
 
-// hasSection reports whether an assistant message holds the recommendation
-// section the advice asks for: a line of a blockquote starting with **Jalon**,
-// not the name in bold within an answer.
-func hasSection(raw json.RawMessage) bool {
-	return bytes.Contains(raw, []byte(advisor.SectionMark)) && advisor.HasSection(promptText(raw))
+// handoffDir is how the advice names the handoff folder, at the end of its
+// path, and compactCommand the command its compact line starts with.
+const (
+	handoffDir     = ".jalon/handoffs/"
+	compactCommand = "/compact"
+)
+
+// proposedAt finds the handoff name prefix in the advice's instruction, which
+// asks to write {dir}/{name}-<short-slug>.md.
+var proposedAt = regexp.MustCompile(regexp.QuoteMeta(handoffDir) + `(\S+?)-<short-slug>\.md`)
+
+// proposedHandoff is the handoff name prefix an advice's text proposes, "" when
+// it names none.
+func proposedHandoff(text string) string {
+	if m := proposedAt.FindStringSubmatch(text); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// hasCompactLine reports whether text holds a line that starts with the
+// compact command, as the advice's compact option gives it.
+func hasCompactLine(text string) bool {
+	for line := range strings.Lines(text) {
+		if strings.HasPrefix(strings.TrimSpace(line), compactCommand) {
+			return true
+		}
+	}
+	return false
+}
+
+// attachmentText is the text of a hook attachment: its content, a string or a
+// list of strings, or the reason a stop hook blocked with.
+func attachmentText(e entry) string {
+	a := e.Attachment
+	if a == nil {
+		return ""
+	}
+	if a.BlockingError != nil {
+		return a.BlockingError.BlockingError
+	}
+	var text string
+	if json.Unmarshal(a.Content, &text) == nil {
+		return text
+	}
+	var texts []string
+	if json.Unmarshal(a.Content, &texts) == nil {
+		return strings.Join(texts, "\n")
+	}
+	return ""
+}
+
+// noteAdviceBody reads the handoff the last advice proposed from the context
+// the prompt hook added with it: its system message, the advice, holds only
+// the size, and its instruction comes in the next attachment. The note on
+// later prompts names a written handoff, not one to write, so it matches no
+// proposal.
+func noteAdviceBody(conv *Conversation, e entry) {
+	if e.Type != "attachment" || e.IsSidechain || e.Attachment == nil || e.Attachment.Type != "hook_additional_context" ||
+		e.Attachment.HookEvent != "UserPromptSubmit" || len(conv.Advices) == 0 {
+		return
+	}
+	if a := &conv.Advices[len(conv.Advices)-1]; a.Handoff == "" && !a.replied {
+		a.Handoff = proposedHandoff(attachmentText(e))
+	}
 }
 
 // resumeOf is the resume a prompt holds, nil when it names no handoff file by

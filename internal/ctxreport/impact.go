@@ -48,10 +48,13 @@ type GivenAdvice struct {
 	// FollowedBy is the kind of the reset that followed it, "" when none was seen.
 	FollowedBy string
 	Lead       int
-	// Rendered is set when the turn the advice fired on ended with the
-	// recommendation section: when it is not, nobody saw the advice, so no reset
-	// is linked to it.
+	// Rendered is set when a reply after the advice gave its section, the path
+	// of the handoff it proposed, or a compact line: when it is not, nobody saw
+	// the advice, so no reset is linked to it.
 	Rendered bool
+	// Moot is set when a compaction came before any reply to the advice: it was
+	// not shown, but not missed either.
+	Moot bool
 	// Version is the Jalon version that gave it, "" when it is not known.
 	Version string
 }
@@ -177,7 +180,7 @@ func Impacts(convs []transcript.Conversation) Impact {
 			continue
 		}
 		for k, a := range c.Advices {
-			g := GivenAdvice{File: c.File, Time: a.Time, Rendered: a.Rendered}
+			g := GivenAdvice{File: c.File, Time: a.Time, Rendered: a.Rendered, Moot: a.Moot}
 			if !a.Rendered {
 				// The user never saw it: whatever reset followed, it did not follow it.
 				im.Advices = append(im.Advices, g)
