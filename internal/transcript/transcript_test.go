@@ -669,13 +669,96 @@ func TestAdviceMootWhenACompactionCameBeforeAnyReply(t *testing.T) {
 		advice("a2", "2026-12-01T21:00:01Z", "Jalon: context at 300K tokens, a reset proposal follows the answer."),
 		assistantSaying("2026-12-01T21:00:02Z", "m2", "Done."),
 		boundary("c2", "2026-12-01T21:10:00Z"),
+		// Claude Code's own "Prompt is too long", with no usage, is no reply.
+		humanText("2026-12-01T22:00:00Z", "again"),
+		advice("a3", "2026-12-01T22:00:01Z", "Jalon: context at 900K tokens, a reset proposal follows the answer."),
+		strings.Replace(assistantSaying("2026-12-01T22:00:02Z", "m3", "Prompt is too long"), `"input_tokens":1,"cache_read_input_tokens":200000`, `"input_tokens":0,"cache_read_input_tokens":0`, 1),
+		boundary("c3", "2026-12-01T22:01:00Z"),
+		// A compaction stamped at the advice's time makes it moot, whatever reply follows.
+		humanText("2026-12-01T23:00:00Z", "last"),
+		advice("a4", "2026-12-01T23:00:01Z", "Jalon: context at 400K tokens, a reset proposal follows the answer."),
+		boundary("c4", "2026-12-01T23:00:01Z"),
+		assistantSaying("2026-12-01T23:00:02Z", "m4", "> **Jalon** — Compact: keep the plan."),
 	}
 	c, err := NewReader().Read("/p/s1.jsonl", strings.NewReader(strings.Join(lines, "\n")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Advices) != 2 || !c.Advices[0].Moot || c.Advices[0].Rendered || c.Advices[1].Moot || c.Advices[1].Rendered {
-		t.Errorf("advices = %+v, want the first moot, the second missed", c.Advices)
+	if len(c.Advices) != 4 {
+		t.Fatalf("advices = %+v, want 4", c.Advices)
+	}
+	for i, moot := range []bool{true, false, true, true} {
+		if a := c.Advices[i]; a.Moot != moot || a.Rendered {
+			t.Errorf("advice %d = %+v, want moot %v, not rendered", i, a, moot)
+		}
+	}
+}
+
+func TestHasCompactLine(t *testing.T) {
+	for text, want := range map[string]bool{
+		"/compact":                        true,
+		"```\n/compact focus on X\n```":   true,
+		"  /compact\tkeep the plan":       true,
+		"/compaction is what Claude does": false,
+		"/compact_boundary marks it":      false,
+		"run /compact later":              false,
+	} {
+		if got := hasCompactLine(text); got != want {
+			t.Errorf("hasCompactLine(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+func TestAdviceShownByAPathAfterAPlainReply(t *testing.T) {
+	lines := []string{
+		humanText("2026-12-04T10:10:00Z", "second"),
+		advice("p1", "2026-12-04T10:10:01Z", "Jalon: context at 410K tokens, a reset proposal follows the answer."),
+		promptContext("p1c", "2026-12-04T10:10:01Z", strings.ReplaceAll(proposing, "1016", "1110")),
+		// Text answered it first: only a message that may give the advice is read after.
+		assistantSaying("2026-12-04T10:10:02Z", "m1", "Je regarde."),
+		assistantSaying("2026-12-04T10:10:03Z", "m2", "Fait.\n\n"+strings.ReplaceAll(resumeLines, "1016", "1110")),
+	}
+	c, err := NewReader().Read("/p/s1.jsonl", strings.NewReader(strings.Join(lines, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Advices) != 1 || !c.Advices[0].Rendered {
+		t.Errorf("advices = %+v, want one rendered", c.Advices)
+	}
+}
+
+func TestAdviceKeepsTheHandoffItProposed(t *testing.T) {
+	lines := []string{
+		humanText("2026-12-04T10:10:00Z", "second"),
+		advice("p1", "2026-12-04T10:10:01Z", "Jalon: context at 410K tokens, a reset proposal follows the answer."),
+		promptContext("p1c", "2026-12-04T10:10:01Z", strings.ReplaceAll(proposing, "1016", "1110")),
+		// A later prompt's context naming another handoff, before any reply.
+		humanText("2026-12-04T10:10:02Z", "and the tests?"),
+		promptContext("p2c", "2026-12-04T10:10:02Z", strings.ReplaceAll(proposing, "1016", "1130")),
+	}
+	c, err := NewReader().Read("/p/s1.jsonl", strings.NewReader(strings.Join(lines, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Advices) != 1 || c.Advices[0].Handoff != "2026-12-04/1110-yno504jm" {
+		t.Errorf("advices = %+v, want the handoff 2026-12-04/1110-yno504jm", c.Advices)
+	}
+}
+
+func TestAdviceHandoffReadFromABlockingError(t *testing.T) {
+	// Before 0.5.0 the stop hook blocked with its advice as the reason.
+	lines := []string{
+		humanText("2026-12-04T09:00:00Z", "first"),
+		assistant("2026-12-04T09:00:01Z", "m1", 1, 260000, 0, 5),
+		stopBlock("s1", "2026-12-04T09:00:02Z", "Jalon: context at 260K tokens. Your answer to the user is done and shown.\n"+proposing),
+		assistantSaying("2026-12-04T09:00:03Z", "m2", resumeLines),
+	}
+	c, err := NewReader().Read("/p/s1.jsonl", strings.NewReader(strings.Join(lines, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Advices) != 1 || c.Advices[0].Handoff != "2026-12-04/1016-yno504jm" || !c.Advices[0].Rendered {
+		t.Errorf("advices = %+v, want its handoff read and the advice rendered", c.Advices)
 	}
 }
 

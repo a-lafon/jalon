@@ -511,7 +511,10 @@ func (r *Reader) add(conv *Conversation, pending **Turn, lastMessageID *string, 
 		}
 		conv.Blocks = append(conv.Blocks, block)
 		conv.Writes = append(conv.Writes, handoffWrites(m.Content, ts)...)
-		noteReply(conv, m.Content)
+		// A synthetic message, such as "Prompt is too long", answers no advice.
+		if m.Usage == nil || m.Usage.Input+m.Usage.CacheRead+m.Usage.CacheCreate > 0 {
+			noteReply(conv, m.Content)
+		}
 		if m.Usage == nil || (m.ID != "" && m.ID == *lastMessageID) {
 			return // a content block of a request already counted
 		}
@@ -581,7 +584,7 @@ func noteReply(conv *Conversation, raw json.RawMessage) {
 		return
 	}
 	// Only a message that may give the advice is decoded once text answered it.
-	if a.Rendered || a.replied && !bytes.Contains(raw, []byte(advisor.SectionMark)) &&
+	if a.Rendered || a.Moot || a.replied && !bytes.Contains(raw, []byte(advisor.SectionMark)) &&
 		!bytes.Contains(raw, []byte(handoffDir)) && !bytes.Contains(raw, []byte(compactCommand)) {
 		return
 	}
@@ -615,11 +618,12 @@ func proposedHandoff(text string) string {
 	return ""
 }
 
-// hasCompactLine reports whether text holds a line that starts with the
-// compact command, as the advice's compact option gives it.
+// hasCompactLine reports whether text holds a line that gives the compact
+// command, alone or with its focus, as the advice's compact option gives it:
+// not /compaction or /compact_boundary.
 func hasCompactLine(text string) bool {
 	for line := range strings.Lines(text) {
-		if strings.HasPrefix(strings.TrimSpace(line), compactCommand) {
+		if f := strings.Fields(line); len(f) > 0 && f[0] == compactCommand {
 			return true
 		}
 	}
