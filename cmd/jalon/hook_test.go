@@ -1544,6 +1544,16 @@ func TestStopHookRemindsOnceAfterItsOwnAdvice(t *testing.T) {
 
 	// The compaction came before the queued prompt, which the compaction search
 	// must not stop at.
+	t.Run("compacted before a queued prompt", func(t *testing.T) {
+		_, repo, cfg := setUp(t)
+		appendTranscript(t, "s1", `{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","postTokens":90000}}`+"\n")
+		runPrompt(t, cfg, promptInput("s1", "p3", repo))
+		appendTranscript(t, "s1", typedPrompt("p3"), assistantLine(160_000))
+		if got := runStop(t, cfg, stopInput("s1", "p2", repo, "Je ne peux pas lancer ces commandes.", true)); got != "" {
+			t.Errorf("output = %q, want nothing", got)
+		}
+	})
+
 	t.Run("lines to copy given", func(t *testing.T) {
 		dir, repo, cfg := setUp(t)
 		st, _ := advisor.Load(dir, "s1")
