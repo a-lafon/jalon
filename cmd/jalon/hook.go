@@ -375,7 +375,8 @@ func runStopHook(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 			// After a compaction during the turn, the advice is moot: the boundary
 			// shows it even when the work since has regrown the context past the
 			// size test.
-			if t := adapter.ReadTail(ev.Prompt, "", false, false, st.Prompt); t.Compacted || advisor.Compacted(st.LastAdvised, t.Size) {
+			// Bounded at the turn's own prompt: a queued prompt moved st.Prompt on.
+			if t := adapter.ReadTail(ev.Prompt, "", false, false, ev.ID); t.Compacted || advisor.Compacted(st.LastAdvised, t.Size) {
 				return nil
 			}
 			// The handoff file is written after the section, so the turn need not
