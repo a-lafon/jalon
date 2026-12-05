@@ -356,8 +356,9 @@ func runStopHook(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		}
 
 		if st.AdvisedPrompt == ev.ID {
-			// The cheap case: the turn's last message holds the section.
-			if advisor.HasSection(ev.LastMessage) {
+			// The cheap case: the turn's last message holds the section, or the turn
+			// was already reminded.
+			if advisor.HasSection(ev.LastMessage) || st.RemindedPrompt == ev.ID {
 				return nil
 			}
 			handoffDir := handoffFolder(ev.Dir)
@@ -398,7 +399,9 @@ func runStopHook(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 			reason += "Add now, before any file you write, that section: a Markdown blockquote starting with " + advisor.SectionMark + " — that recommends ONE option, a new session, a handoff written to " +
 				filepath.Join(handoffDir, st.Proposed) + "-<short-slug>.md with the lines to copy, or a " + adapter.Commands().Compact + " line."
 			reply, err := stopper.StopReply(reason, "")
-			if err != nil {
+			// A reminder the state cannot record is not sent: the state is what
+			// bounds it to one per turn.
+			if err != nil || advisor.MarkReminded(dir, ev.Session, ev.ID) != nil {
 				return nil
 			}
 			return reply

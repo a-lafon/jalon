@@ -53,7 +53,7 @@ type Tail struct {
 	// advice, or the stop hook's reminder of one. They are looked for in the
 	// same part as Section, so both are seen or neither is: a stop hook that
 	// already blocked the turn reminds only when it sees the advice and no
-	// reminder, which a change of the record's format cannot turn into a loop.
+	// reminder.
 	Advised, Reminded bool
 	// Compacted is true when the record shows the conversation was compacted
 	// since the prompt the read was bounded at. It is bounded by what was read:
@@ -90,7 +90,7 @@ type Stop struct {
 type Stopper interface {
 	// ReadStop parses the client's stop hook input.
 	ReadStop(stdin []byte) (Stop, error)
-	// StopReply formats a stop hook output that blocks the end of the turn once:
+	// StopReply formats a stop hook output that blocks the end of the turn:
 	// reason goes to the model, which goes on, and userMessage, when not "", to
 	// the user.
 	StopReply(reason, userMessage string) ([]byte, error)

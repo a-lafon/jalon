@@ -35,6 +35,10 @@ type Session struct {
 	// by them.
 	Prompt        string `json:"prompt,omitempty"`
 	AdvisedPrompt string `json:"advised_prompt,omitempty"`
+	// RemindedPrompt is the ID of the prompt whose turn the stop hook last
+	// reminded of the advice: one reminder per turn, whatever the transcript
+	// shows.
+	RemindedPrompt string `json:"reminded_prompt,omitempty"`
 	// Version is the Jalon version that gave the last advice, "" when the build
 	// does not say which it is.
 	Version string `json:"version,omitempty"`
@@ -122,6 +126,17 @@ func SetPrompt(dir, id, prompt string) error {
 	}
 	s, _ := Load(dir, id)
 	s.Prompt = prompt
+	return write(dir, id, s)
+}
+
+// MarkReminded stores the ID of the prompt whose turn the stop hook reminded,
+// keeping the rest of its state.
+func MarkReminded(dir, id, prompt string) error {
+	if !SafeSessionID(id) {
+		return errors.New("unsafe session id")
+	}
+	s, _ := Load(dir, id)
+	s.RemindedPrompt = prompt
 	return write(dir, id, s)
 }
 

@@ -51,7 +51,7 @@ func TestUnsafeSessionIDsAreIgnored(t *testing.T) {
 		if SafeSessionID(id) {
 			t.Errorf("%q must be unsafe", id)
 		}
-		if Record(dir, id, 1, t0, "", false, false) == nil || MarkAdvised(dir, id, 1, t0, "", "") == nil {
+		if Record(dir, id, 1, t0, "", false, false) == nil || MarkAdvised(dir, id, 1, t0, "", "") == nil || MarkReminded(dir, id, "") == nil {
 			t.Errorf("%q: a write must be refused", id)
 		}
 		if _, ok := Load(dir, id); ok {
@@ -122,12 +122,13 @@ func TestPromptIDsAreWrittenByTheirOwnWritesAndKeptByTheOthers(t *testing.T) {
 	MarkAdvised(dir, "s", 210_000, t0, "p1", "")
 	SetFloor(dir, "s", 50_000)
 	SetHandoff(dir, "s", "", "r4sefxw4", "2026-10-12/0900-r4sefxw4")
-	if got, _ := Load(dir, "s"); got.Prompt != "p1" || got.AdvisedPrompt != "p1" {
-		t.Errorf("state = %+v, want prompt and advised prompt p1", got)
+	MarkReminded(dir, "s", "p1")
+	if got, _ := Load(dir, "s"); got.Prompt != "p1" || got.AdvisedPrompt != "p1" || got.RemindedPrompt != "p1" || got.Floor != 50_000 {
+		t.Errorf("state = %+v, want prompt, advised and reminded prompt p1", got)
 	}
 	Record(dir, "s", 220_000, t0, "p2", false, false)
-	if got, _ := Load(dir, "s"); got.Prompt != "p2" || got.AdvisedPrompt != "p1" {
-		t.Errorf("state = %+v, want prompt p2 and advised prompt p1 kept", got)
+	if got, _ := Load(dir, "s"); got.Prompt != "p2" || got.AdvisedPrompt != "p1" || got.RemindedPrompt != "p1" {
+		t.Errorf("state = %+v, want prompt p2 and advised and reminded prompt p1 kept", got)
 	}
 }
 
