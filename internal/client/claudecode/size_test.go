@@ -235,6 +235,47 @@ func TestReadTailSection(t *testing.T) {
 	}
 }
 
+// attachmentLine is an attachment entry of the given type whose fields, raw
+// JSON, follow the type.
+func attachmentLine(kind, fields string, sidechain bool) string {
+	return fmt.Sprintf(`{"type":"attachment","isSidechain":%t,"attachment":{"type":%q,%s}}`, sidechain, kind, fields)
+}
+
+func TestReadTailAdvisedAndReminded(t *testing.T) {
+	const (
+		advice       = `"content":["Jalon: context at 296K tokens. …"],"hookName":"Stop","hookEvent":"Stop"`
+		reminder     = `"content":["Jalon: reminder, context at 296K tokens: …"],"hookName":"Stop","hookEvent":"Stop"`
+		promptStdout = `"hookName":"UserPromptSubmit","hookEvent":"UserPromptSubmit","content":"","stdout":"{\"systemMessage\":\"Jalon: context at 296K tokens, a reset proposal follows the answer.\"}","exitCode":0`
+		stopStdout   = `"hookName":"Stop","hookEvent":"Stop","content":"","stdout":"{\"hookSpecificOutput\":{\"additionalContext\":\"Jalon: reminder, context at 296K tokens: …\"}}","exitCode":0`
+	)
+	tests := map[string]struct {
+		lines             []string
+		advised, reminded bool
+	}{
+		"advice and reminder as context": {[]string{typedLine("p1", true, false), attachmentLine("hook_additional_context", advice, false), attachmentLine("hook_additional_context", reminder, false), sizeLine(60_000, false)}, true, true},
+		"advice only":                    {[]string{typedLine("p1", true, false), attachmentLine("hook_additional_context", advice, false), sizeLine(60_000, false)}, true, false},
+		"escaped in a hook's stdout":     {[]string{typedLine("p1", true, false), attachmentLine("hook_success", promptStdout, false), attachmentLine("hook_success", stopStdout, false), sizeLine(60_000, false)}, true, true},
+		"in a subagent":                  {[]string{typedLine("p1", true, false), attachmentLine("hook_additional_context", advice, true), attachmentLine("hook_additional_context", reminder, true), sizeLine(60_000, false)}, false, false},
+		"in an earlier turn":             {[]string{attachmentLine("hook_additional_context", advice, false), attachmentLine("hook_additional_context", reminder, false), typedLine("p1", true, false), sizeLine(60_000, false)}, false, false},
+		// Any attachment whose text starts with a prefix counts, a prompt the
+		// person queued too: the stop hook's state, not this, bounds the reminder.
+		"a queued prompt that starts with them": {[]string{typedLine("p1", true, false), attachmentLine("queued_command", `"prompt":"Jalon: context at 296K tokens. …"`, false), attachmentLine("queued_command", `"prompt":"Jalon: reminder, …"`, false), sizeLine(60_000, false)}, true, true},
+		"a typed prompt that starts with them":  {[]string{`{"type":"user","origin":{"kind":"human"},"promptId":"p1","message":{"role":"user","content":"Jalon: reminder, context at 296K tokens"}}`, sizeLine(60_000, false)}, false, false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			path := writeLines(t, tt.lines...)
+			if got := readTail(path, "p1", true, true, ""); got.Advised != tt.advised || got.Reminded != tt.reminded {
+				t.Errorf("advised, reminded = %v, %v, want %v, %v", got.Advised, got.Reminded, tt.advised, tt.reminded)
+			}
+			// Looked for like the section: only with the prompt ID that bounds the turn.
+			if got := readTail(path, "", true, true, ""); got.Advised || got.Reminded {
+				t.Error("found without a prompt ID")
+			}
+		})
+	}
+}
+
 // The section is bounded by the turn's prompt, so looking for it never grows
 // the window beyond what the typed prompt already needs.
 func TestReadTailSectionReadsNoMoreThanTheTypedPrompt(t *testing.T) {

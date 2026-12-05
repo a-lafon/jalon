@@ -16,6 +16,7 @@ func FuzzScanTail(f *testing.F) {
 	}
 	f.Add([]byte("{\"type\":\"assistant\",\"message\":{\"usage\":{}}}\n"), "abc", true, "p1")
 	f.Add([]byte("\n\n{\"type\":"), "", false, "")
+	f.Add([]byte("{\"type\":\"user\",\"origin\":{\"kind\":\"human\"},\"promptId\":\"p1\"}\n{\"type\":\"attachment\",\"attachment\":{\"type\":\"hook_additional_context\",\"content\":[\"Jalon: context at 296K tokens.\"]}}\n"), "p1", true, "")
 	f.Fuzz(func(t *testing.T, buf []byte, promptID string, typed bool, since string) {
 		scanTail(buf, promptID, typed, typed, since, time.Now().Add(collectBudget))
 	})
