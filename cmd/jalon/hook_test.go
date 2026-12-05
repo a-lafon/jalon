@@ -1308,11 +1308,18 @@ func TestStopHookSectionMissing(t *testing.T) {
 	if out.SystemMessage != nil {
 		t.Errorf("systemMessage = %q, want none", *out.SystemMessage)
 	}
-	if after, _ := os.ReadFile(state); string(after) != string(before) {
+	// Only the reminded turn is recorded, which bounds the reminder to one.
+	if after, _ := os.ReadFile(state); strings.Replace(string(after), `,"reminded_prompt":"p1"`, "", 1) != string(before) {
 		t.Errorf("state changed:\n%s\n%s", before, after)
+	}
+	unremind := func(t *testing.T) {
+		if err := os.WriteFile(state, before, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	t.Run("handoff written", func(t *testing.T) {
+		unremind(t)
 		written := writeHandoff(t, repo, prefix+"-alpha-review-2.md")
 		out := parseStop(t, runStop(t, cfg, stopInput("s1", "p1", repo, "Le fichier de reprise est écrit.", false)))
 		if !strings.HasPrefix(out.Reason, "Jalon: reminder") ||
@@ -1324,6 +1331,7 @@ func TestStopHookSectionMissing(t *testing.T) {
 	// The model wrote the handoff and gave its lines to copy without the
 	// blockquote: a reminder would make it give the same lines again.
 	t.Run("handoff written and its lines given", func(t *testing.T) {
+		unremind(t)
 		written := writeHandoff(t, repo, prefix+"-alpha-review-3.md")
 		last := "Handoff à jour.\n\n```\n/clear\n/jalon-resume " + written + "\n```"
 		if got := runStop(t, cfg, stopInput("s1", "p1", repo, last, false)); got != "" {
@@ -1519,6 +1527,23 @@ func TestStopHookRemindsOnceAfterItsOwnAdvice(t *testing.T) {
 		}
 	})
 
+	// The bound is the state's: a reminder the transcript records otherwise than
+	// as an attachment is still not given twice.
+	t.Run("reminder recorded otherwise", func(t *testing.T) {
+		_, repo, cfg := setUp(t)
+		out := parseStop(t, runStop(t, cfg, stopInput("s1", "p2", repo, "Je ne peux pas lancer ces commandes.", true)))
+		if !strings.HasPrefix(out.Reason, reminderPrefix) {
+			t.Fatalf("second stop = %+v, want a reminder", out)
+		}
+		b, _ := json.Marshal("Stop hook feedback:\n[jalon hook stop]: " + out.Reason)
+		appendTranscript(t, "s1", `{"type":"user","isMeta":true,"isSidechain":false,"message":{"role":"user","content":`+string(b)+`}}`+"\n", assistantLine(306_000))
+		if got := runStop(t, cfg, stopInput("s1", "p2", repo, "Toujours pas de section.", true)); got != "" {
+			t.Errorf("third stop output = %q, want nothing: one reminder per turn", got)
+		}
+	})
+
+	// The compaction came before the queued prompt, which the compaction search
+	// must not stop at.
 	t.Run("lines to copy given", func(t *testing.T) {
 		dir, repo, cfg := setUp(t)
 		st, _ := advisor.Load(dir, "s1")
