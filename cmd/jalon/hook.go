@@ -66,7 +66,7 @@ handoff full path as the record to update when the work reports, and gives, in a
 copies once the work has reported: {update}. After the section, write that handoff now, while the whole conversation
 is in context, with the running work and what to do with its result in its current state.
 {cache}{outputs}Keep the section under 10 lines, apart from the handoff file. Give it in this reply only: do not repeat it in later replies.
-Write the section as text before any tool call that prepares or writes the handoff: lines to copy given alone, after the file, do not replace it.`
+Write the section as text before any tool call that prepares or writes the handoff: lines to copy given alone after the file do not replace it.`
 )
 
 // cacheLine fills {cache} when the cache lifetime is known: after a longer
@@ -399,7 +399,7 @@ func runStopHook(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 			// One sentence, not the body: the model got the body at the start of the
 			// turn, and Claude Code's terminal prints the whole reason.
 			reason += "Add now, before any file you write, that section: a Markdown blockquote starting with " + advisor.SectionMark + " — that recommends ONE option, a new session, a handoff written to " +
-				filepath.Join(handoffDir, st.Proposed) + "-<short-slug>.md with the lines to copy, or a " + adapter.Commands().Compact + " line. Give it as text, before any tool call."
+				filepath.Join(handoffDir, st.Proposed) + "-<short-slug>.md with the lines to copy, or a " + adapter.Commands().Compact + " line. Give it as text, before any tool call that prepares or writes the handoff."
 			reply, err := stopper.StopReply(reason, "")
 			// A reminder the state cannot record is not sent: the state is what
 			// bounds it to one per turn.
