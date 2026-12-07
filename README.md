@@ -83,7 +83,7 @@ Jalon makes no network call, so it does not check for updates: run `brew outdate
 
 Jalon advises; you act. It never:
 
-- **runs a command**: you type `/clear`, `/compact` or the resume line yourself;
+- **runs a command**: you type `/clear`, `/compact` or the resume line yourself; the one exception is [idle compaction](docs/how-it-works.md#idle-compaction), off unless you turn it on;
 - **rewrites anything** in a prompt, the conversation or a tool output;
 - **sends anything anywhere**: it makes no network call, and reads your transcripts on your machine;
 - **moves, edits or deletes a handoff**.

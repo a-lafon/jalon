@@ -88,6 +88,16 @@ Prefer the status line unless you want the pole in Claude Desktop or on a row of
 
 `jalon init --uninstall` removes it with the rest; `jalon init --statusline` cannot be combined with `--mod`.
 
+### Idle compaction
+
+Off by default, and the one thing Jalon does rather than advises. With the mod installed and `context.idle_compact_tokens` set, a conversation left idle is compacted shortly before its prompt cache expires, so the prompt you type when you come back re-reads a summary instead of writing the whole context to the cache again.
+
+At 90% of the cache lifetime after the conversation's last request (54 minutes with the one-hour cache, as Claude Code's own idle compaction), the mod runs `jalon idle-compact`, which answers `compact` when the context has grown by `idle_compact_tokens` above the conversation's starting size; the mod then runs the same compaction as `/compact`, with no instructions of its own. It does nothing when a request came since, when an agent the conversation started is still working, when the cache is already cold, or when the timer fired more than a minute late, as after the machine slept: a compaction then reads the whole context at full price. Each compaction Jalon asked for is a line in `~/.jalon/idle-compact.log`.
+
+Why: Claude Code compacts idle conversations itself in Claude Desktop and VS Code, at 200K tokens and above, but in the terminal only where a server-side feature is on for your account. In one test in a real terminal session, a synthetic conversation at 117K tokens compacted 30 seconds before its cache expired, and the prompt typed after the expiry wrote 3.8K tokens to the cache instead of 117K. Over 35 days of my own sessions, the pauses past 54 minutes at 100K tokens and above were 119 returns after the cache expired, 7 returns before it, and 154 conversations never resumed, which such a timer would have compacted for nothing.
+
+Its cost is what any compaction loses. On four of my conversations, a compaction kept about three quarters of the exact facts a later question asked for (paths, IDs, decisions), and giving the summarizer Jalon's instructions did not measurably change that, so the mod gives none. Set it, for instance at `idle_compact_tokens: 50000`, if you would rather lose some details than pay for the whole context after each long pause. A background command still running is not seen, only agents.
+
 ## What Jalon reads and writes
 
 What Jalon reads from a transcript belongs to a format internal to Claude Code, not a published one: the usage of the last request, which gives the context size, the `compact_boundary` entry, which tells Jalon a compaction reset the conversation, and the `tool_use` and `tool_result` blocks the advice names the largest tool results from. Should that entry disappear in a later version, Jalon falls back to the size test, a size that fell under half the previous one. Any Claude Code version can change that format: the list of largest tool results then goes empty, and the advice comes without it.
@@ -102,7 +112,7 @@ Jalon writes only:
 - **`.jalon/handoffs/`** in your project, with its `.gitignore`; the model writes the handoff files when you take that option;
 - **`~/.claude/settings.json`**, only when you run `jalon init`, with a `.jalon.bak` backup;
 - **`~/.claude/skills/jalon-*/`**, when you run `jalon init` without `--skill=false`: the five `/jalon-*` skills, which only you invoke, so their descriptions are not added to the starting context (checked with Claude Code 2.1.296 for one, 2.1.302 for five); a later `jalon init` updates them, and never replaces a skill it did not write;
-- **`~/.jalon/`**: its session state, and its config when `jalon init` sets a threshold.
+- **`~/.jalon/`**: its session state, its config when `jalon init` sets a threshold, and `idle-compact.log` when [idle compaction](#idle-compaction) is on.
 
 The one exception is the mod, when you ask for it: `jalon init --mod` runs Claude Code's `claude plugin install`, which downloads the mod from GitHub and records it in `~/.claude/settings.json`, and `jalon init --uninstall` runs `claude plugin marketplace remove jalon`. The mod itself only runs `jalon statusline` and draws its answer.
 

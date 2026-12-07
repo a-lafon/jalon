@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 )
 
 const usage = `jalon - a context advisor for Claude Code
@@ -26,6 +27,9 @@ Usage:
       its whole thread back to the first handoff
   jalon statusline [-client name] [-config path]
       print the context size for a status line (reads its JSON on stdin)
+  jalon idle-compact [-client name] [-config path]
+      for the mod's timer: print "compact" when a conversation left idle is
+      to be compacted (reads the status line's JSON on stdin)
   jalon hook prompt [-client name] [-config path]
       prompt hook: advise a context reset (reads its JSON on stdin)
   jalon hook stop [-client name] [-config path]
@@ -64,6 +68,11 @@ func main() {
 		}
 	case "statusline":
 		if err := runStatusline(ctx, os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "jalon:", err)
+			os.Exit(1)
+		}
+	case "idle-compact":
+		if err := runIdleCompact(ctx, os.Args[2:], os.Stdin, os.Stdout, time.Now()); err != nil {
 			fmt.Fprintln(os.Stderr, "jalon:", err)
 			os.Exit(1)
 		}

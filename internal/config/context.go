@@ -14,6 +14,10 @@ type Context struct {
 	// StaleAfterTurns is the age, in user turns, after which a tool result is
 	// counted as stale.
 	StaleAfterTurns int `yaml:"stale_after_turns"`
+	// IdleCompactTokens is the growth above the floor from which the mod compacts
+	// a conversation left idle, shortly before its prompt cache expires; 0, the
+	// default, never does.
+	IdleCompactTokens int `yaml:"idle_compact_tokens"`
 }
 
 func defaultContext() Context {
@@ -29,6 +33,9 @@ func (c Context) validate() error {
 		if v <= 0 {
 			return fmt.Errorf("context.%s must be positive, got %d", name, v)
 		}
+	}
+	if c.IdleCompactTokens < 0 {
+		return fmt.Errorf("context.idle_compact_tokens must be 0 (off) or positive, got %d", c.IdleCompactTokens)
 	}
 	return nil
 }
