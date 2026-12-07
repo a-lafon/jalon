@@ -1,7 +1,7 @@
 {
   "name": "jalon",
-  "version": "0.1.1",
-  "description": "Draws Jalon's pole above the prompt: three bands that fill as the context grows, full when a reset is advised",
+  "version": "0.2.0",
+  "description": "Draws Jalon's pole above the prompt, three bands that fill as the context grows, and compacts a conversation left idle before its prompt cache expires when context.idle_compact_tokens is set",
   "author": { "name": "Arnaud Lafon" },
   "userConfig": {
     "binary": {

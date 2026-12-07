@@ -10,6 +10,17 @@ const poleRed = '#E8381B'
 let binary = 'jalon'
 let pole: Pole | null = null
 
+// The idle compaction, off unless context.idle_compact_tokens is set: at 90% of
+// the prompt cache's lifetime after the main conversation's last request, as
+// Claude Code's own idle compaction, the binary is asked whether to compact, so
+// a return after the cache expired re-reads a summary instead of everything.
+const idleShare = 0.9
+// A timer this late fired after the machine slept: the cache may be gone, and a
+// compaction would then read the whole context at full price.
+const idleLateMs = 60_000
+const busyStatuses = ['pending', 'running', 'waiting']
+let idleTimer: { cancel(): void } | undefined
+
 export const register: Register = (on, options) => {
   binary = typeof options.binary === 'string' && options.binary !== '' ? options.binary : 'jalon'
 
@@ -17,12 +28,16 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     await measure($, (await $.session.usage()).context.tokens)
+    await armIdle($)
     return result
   })
 
   on('session.measure', async ($, e, next) => {
     if (e.changed.includes('context')) {
       await measure($, e.context.tokens)
+    }
+    if (e.changed.includes('promptCache')) {
+      await armIdle($)
     }
     return next(e)
   })
@@ -72,6 +87,60 @@ async function measure($: EngineInterface, tokens: number | undefined) {
     }
   }
   $.ui.invalidate('ui.render')
+}
+
+// armIdle sets the idle timer from the main conversation's prompt cache, in
+// place of the one set before; no timer while the cache is cold or unknown.
+async function armIdle($: EngineInterface) {
+  idleTimer?.cancel()
+  idleTimer = undefined
+  try {
+    const cache = (await $.session.usage()).promptCache
+    if (cache?.expiresAt === undefined || !cache.isWarm) {
+      return
+    }
+    const { expiresAt } = cache
+    const fireAt = expiresAt - (cache.ttl === '1h' ? 3_600_000 : 300_000) * (1 - idleShare)
+    idleTimer = $.clock.after(Math.max(0, fireAt - (await $.clock.now())), () => {
+      void idle($, expiresAt, fireAt)
+    })
+  } catch {
+    // An older Claude Code without the cache record or the timer: no idle compaction.
+  }
+}
+
+// idle compacts when the conversation is still idle with its cache warm, no
+// agent it started is still working, and the binary says the context grew enough.
+async function idle($: EngineInterface, expiresAt: number, fireAt: number) {
+  try {
+    const usage = await $.session.usage()
+    // A request since the timer was set moved the expiry: set it again from there.
+    if (usage.promptCache?.expiresAt !== expiresAt) {
+      await armIdle($)
+      return
+    }
+    if (!usage.promptCache.isWarm || (await $.clock.now()) - fireAt > idleLateMs) {
+      return
+    }
+    // The result of running work would reach a conversation that lost why it started.
+    if ((await $.agent.list()).some(a => busyStatuses.includes(a.status))) {
+      return
+    }
+    const tokens = usage.context.tokens
+    if (tokens === undefined || tokens <= 0) {
+      return
+    }
+    const input = JSON.stringify({ session_id: await $.session.id(), context_window: { total_input_tokens: tokens } })
+    const { exitCode, stdout } = await $.process.run([binary, 'idle-compact', '--client', 'claude-code'], {
+      stdin: input,
+      timeoutMs: 2000,
+    })
+    if (exitCode === 0 && stdout.trim() === 'compact') {
+      await $.session.compact()
+    }
+  } catch {
+    // A turn started meanwhile, the binary is missing, or the compaction was refused: leave the conversation as it is.
+  }
 }
 
 // parsePole reads `jalon ▰▰▱ 230K · reset advised` without color.

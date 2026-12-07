@@ -8,9 +8,10 @@ context:
   advise_tokens: 200000        # growth above the starting size at which a reset is first advised
   advise_step_tokens: 60000    # growth needed after an advice before the next one
   stale_after_turns: 5         # tool results older than this many user turns count as stale
+  idle_compact_tokens: 0       # with the mod: growth above the starting size from which a conversation left idle is compacted; 0 never does
 ```
 
-`enabled: false` silences the hooks, and the status line then shows the size without `reset advised`. All values must be positive. `stale_after_turns` only affects the [impact report](impact-report.md).
+`enabled: false` silences the hooks, and the status line then shows the size without `reset advised`. All values must be positive, except `idle_compact_tokens`, which is 0, off, by default. `stale_after_turns` only affects the [impact report](impact-report.md). `idle_compact_tokens` only acts with the mod: see [idle compaction](how-it-works.md#idle-compaction).
 
 ## jalon init
 
