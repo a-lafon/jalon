@@ -119,3 +119,19 @@ test('sets no timer without a cache record', async ($, on) => {
   await clock.advance(2 * hour)
   expect(idleRuns(w)).toEqual([])
 })
+
+test('does not compact when the timer fires late, as after the machine slept', async ($, on) => {
+  // The machine slept: the timer runs when the clock already reads two minutes past it.
+  let slept = 0
+  const drifting = ((name: string, handler: (...args: unknown[]) => { value: number }) =>
+    name === 'clock.now'
+      ? on(name, (...args: unknown[]) => ({ value: handler(...args).value + slept }))
+      : (on as (n: string, h: unknown) => void)(name, handler)) as unknown as On
+  const { w, clock } = world(drifting)
+  await request($, w)
+
+  slept = 120_000
+  await clock.advance(0.9 * hour)
+  expect(idleRuns(w)).toEqual([])
+  expect(w.compactions).toEqual([])
+})
