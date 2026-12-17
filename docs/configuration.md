@@ -9,9 +9,10 @@ context:
   advise_step_tokens: 60000    # growth needed after an advice before the next one
   stale_after_turns: 5         # tool results older than this many user turns count as stale
   idle_compact_tokens: 0       # with the mod: growth above the starting size from which a conversation left idle is compacted; 0 never does
+  subagent_advice: false       # true, then jalon init: advise a subagent whose context grew past the thresholds above its own start
 ```
 
-`enabled: false` silences the hooks, and the status line then shows the size without `reset advised`. All values must be positive, except `idle_compact_tokens`, which is 0, off, by default. `stale_after_turns` only affects the [impact report](impact-report.md). `idle_compact_tokens` only acts with the mod: see [idle compaction](how-it-works.md#idle-compaction).
+`enabled: false` silences the hooks, and the status line then shows the size without `reset advised`. All values must be positive, except `idle_compact_tokens`, which is 0, off, by default. `stale_after_turns` only affects the [impact report](impact-report.md). `idle_compact_tokens` only acts with the mod: see [idle compaction](how-it-works.md#idle-compaction). `subagent_advice` takes effect at the next `jalon init`, which adds or removes the subagent hook: see [advice inside a subagent](how-it-works.md#advice-inside-a-subagent).
 
 ## jalon init
 
@@ -25,7 +26,7 @@ jalon init --uninstall          # remove what Jalon added, the mod included
 jalon init --advise-tokens 250000 --advise-step-tokens 100000   # also set the thresholds
 ```
 
-`jalon init` writes an absolute path, so the hooks work even where your shell's `PATH` is not set, as in the VS Code extension: the `jalon` found on your `PATH` when it is the binary you run, so that an upgrade that replaces the file behind a link, as Homebrew does, keeps the hooks working; otherwise the path of the binary you run. It adds its entries, the prompt hook and the stop hook, after your other hooks, keeps every other setting and their order, and writes nothing when nothing changes. Before writing, it keeps the previous file as `settings.json.jalon.bak`. Running it again from another binary, after moving or reinstalling Jalon, updates the entries in place. `--uninstall` removes only Jalon's entries, never `~/.jalon` or your handoffs. Changes apply to sessions started afterwards.
+`jalon init` writes an absolute path, so the hooks work even where your shell's `PATH` is not set, as in the VS Code extension: the `jalon` found on your `PATH` when it is the binary you run, so that an upgrade that replaces the file behind a link, as Homebrew does, keeps the hooks working; otherwise the path of the binary you run. It adds its entries, the prompt hook and the stop hook, and the subagent hook when `subagent_advice` is on, after your other hooks, keeps every other setting and their order, and writes nothing when nothing changes. Before writing, it keeps the previous file as `settings.json.jalon.bak`. Running it again from another binary, after moving or reinstalling Jalon, updates the entries in place. `--uninstall` removes only Jalon's entries, never `~/.jalon` or your handoffs. Changes apply to sessions started afterwards.
 
 The status line is added only when you have none; see [status line](how-it-works.md#status-line) to add Jalon's to yours. `--mod` installs the [mod](how-it-works.md#the-pole-above-the-prompt) with Claude Code's own command, `claude plugin install jalon --marketplace a-lafon/jalon`, which downloads it from GitHub, and sets its `binary` option to the path the hook records. It removes Jalon's status line, since the mod draws the same pole. It needs Claude Code 2.1.292 or later, and refuses an older one before writing anything. Run it again after moving or reinstalling Jalon to update the path: a plain `jalon init` keeps an installed mod, adds no status line and runs no `claude` command, and says when the mod runs another binary than the hooks. `--statusline` adds the status line next to the mod, and both then draw the pole. `--uninstall` removes the mod with `claude plugin marketplace remove jalon`, which also deletes its option.
 
@@ -57,11 +58,19 @@ Add to `~/.claude/settings.json`:
 }
 ```
 
+With `subagent_advice: true`, add also, under `hooks`:
+
+```json
+    "PostToolUse": [
+      { "hooks": [{ "type": "command", "command": "/absolute/path/to/jalon hook subagent --client claude-code", "timeout": 2 }] }
+    ]
+```
+
 ## Files
 
 Everything Jalon records stays in `~/.jalon/`:
 
-- `sessions/`: the context advisor's state, one small JSON file per session, removed after 7 days.
+- `sessions/`: the context advisor's state, one small JSON file per session, and one per subagent when `subagent_advice` is on, removed after 7 days.
 - `config.yaml`: your configuration.
 
 Handoff files are the exception: they live in your projects, under `.jalon/handoffs/` (see [handoffs](handoffs.md#where-they-go)). A session started in your home directory, outside a git repository, keeps them in `~/.jalon/handoffs/`.

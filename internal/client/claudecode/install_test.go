@@ -55,7 +55,7 @@ func keys(t *testing.T, settings []byte) []string {
 
 func install(t *testing.T, settings string, display client.Display) (string, []string) {
 	t.Helper()
-	out, actions, err := Adapter{}.Install([]byte(settings), exe, display)
+	out, actions, err := Adapter{}.Install([]byte(settings), exe, display, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestInstallQuotesWhatTheShellWouldRead(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			out, _, err := Adapter{}.Install(nil, tt.exe, client.StatusLine)
+			out, _, err := Adapter{}.Install(nil, tt.exe, client.StatusLine, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -204,10 +204,10 @@ func TestInstallQuotesWhatTheShellWouldRead(t *testing.T) {
 			if !strings.Contains(string(out), jsonString(tt.want+" statusline --client claude-code")) {
 				t.Errorf("status line is not %s statusline:\n%s", tt.want, out)
 			}
-			if again, _, _ := (Adapter{}).Install(out, tt.exe, client.StatusLine); string(again) != string(out) {
+			if again, _, _ := (Adapter{}).Install(out, tt.exe, client.StatusLine, false); string(again) != string(out) {
 				t.Error("the quoted path is not recognised as Jalon's")
 			}
-			moved, _, _ := Adapter{}.Install(out, exe, client.StatusLine)
+			moved, _, _ := Adapter{}.Install(out, exe, client.StatusLine, false)
 			if got := promptCommands(t, moved); !slices.Equal(got, []string{exe + " hook prompt --client claude-code"}) {
 				t.Errorf("after moving, prompt hooks = %v", got)
 			}
@@ -218,7 +218,7 @@ func TestInstallQuotesWhatTheShellWouldRead(t *testing.T) {
 func TestInstallRewritesADoubleQuotedEntryOfAnEarlierInstall(t *testing.T) {
 	in := `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"\"/opt/my tools/jalon\" hook prompt --client claude-code"}]}]},` +
 		`"statusLine":{"type":"command","command":"\"/opt/my tools/jalon\" statusline --client claude-code"}}`
-	out, _, err := Adapter{}.Install([]byte(in), "/opt/my tools/jalon", client.StatusLine)
+	out, _, err := Adapter{}.Install([]byte(in), "/opt/my tools/jalon", client.StatusLine, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestInstallRewritesADoubleQuotedEntryOfAnEarlierInstall(t *testing.T) {
 func TestInstallRefusesAPathItCannotQuote(t *testing.T) {
 	for name, path := range map[string]string{"single quote": "/opt/it's/jalon", "newline": "/opt/a\nb/jalon", "tab": "/opt/a\tb/jalon", "escape": "/opt/a\x1bb/jalon"} {
 		t.Run(name, func(t *testing.T) {
-			out, actions, err := Adapter{}.Install([]byte("{}"), path, client.StatusLine)
+			out, actions, err := Adapter{}.Install([]byte("{}"), path, client.StatusLine, false)
 			if err == nil || !strings.Contains(err.Error(), "cannot be put in a shell command") {
 				t.Fatalf("err = %v, want a refusal saying the path cannot be put in a shell command", err)
 			}
@@ -383,6 +383,57 @@ func TestInstallStopHook(t *testing.T) {
 	})
 }
 
+func TestInstallSubagentHookOnlyWhenOn(t *testing.T) {
+	subCmd := exe + " hook subagent --client claude-code"
+	other := `{"hooks":{"PostToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"fmt.sh"}]}]}}`
+
+	off, actions, err := Adapter{}.Install([]byte(other), exe, client.NoDisplay, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hookCommands(t, off, "PostToolUse"); !slices.Equal(got, []string{"fmt.sh"}) {
+		t.Errorf("off: PostToolUse hooks = %v, want only the other one", got)
+	}
+	if slices.ContainsFunc(actions, func(a string) bool { return strings.HasPrefix(a, "subagent hook") }) {
+		t.Errorf("off: actions = %v, want none for the subagent hook", actions)
+	}
+
+	on, actions, err := Adapter{}.Install(off, exe, client.NoDisplay, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hookCommands(t, on, "PostToolUse"); !slices.Equal(got, []string{"fmt.sh", subCmd}) {
+		t.Errorf("on: PostToolUse hooks = %v, want the other one then Jalon's", got)
+	}
+	if !slices.Contains(actions, "subagent hook: added "+subCmd) {
+		t.Errorf("on: actions = %v", actions)
+	}
+	if again, actions, _ := (Adapter{}).Install(on, exe, client.NoDisplay, true); string(again) != string(on) ||
+		!slices.Contains(actions, "subagent hook: already installed") {
+		t.Errorf("on again: changed or actions = %v", actions)
+	}
+
+	// Turned off: the next jalon init removes it, so no process runs per tool call.
+	back, actions, err := Adapter{}.Install(on, exe, client.NoDisplay, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hookCommands(t, back, "PostToolUse"); !slices.Equal(got, []string{"fmt.sh"}) {
+		t.Errorf("off again: PostToolUse hooks = %v", got)
+	}
+	if !slices.Contains(actions, "subagent hook: removed "+subCmd+", context.subagent_advice is off") {
+		t.Errorf("off again: actions = %v", actions)
+	}
+
+	gone, _, err := Adapter{}.Uninstall(on)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(gone), "jalon") {
+		t.Errorf("uninstall left a Jalon entry:\n%s", gone)
+	}
+}
+
 func TestUninstall(t *testing.T) {
 	in := `{
   "hooks": {
@@ -446,7 +497,7 @@ func TestInvalidSettings(t *testing.T) {
 		"groups not arr": `{"hooks": {"UserPromptSubmit": {}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, _, err := (Adapter{}).Install([]byte(in), exe, client.NoDisplay); err == nil {
+			if _, _, err := (Adapter{}).Install([]byte(in), exe, client.NoDisplay, false); err == nil {
 				t.Error("install gave no error")
 			}
 		})

@@ -34,6 +34,9 @@ Usage:
       prompt hook: advise a context reset (reads its JSON on stdin)
   jalon hook stop [-client name] [-config path]
       stop hook: add the advice at the end of a turn (reads its JSON on stdin)
+  jalon hook subagent [-client name] [-config path]
+      subagent hook, with context.subagent_advice: advise a subagent whose
+      context grew past the threshold (reads its JSON on stdin)
   jalon version
       print the version, commit and build date (also --version)
 

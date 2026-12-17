@@ -317,3 +317,60 @@ func TestE2EAdviceNamesTheBiggestOutputs(t *testing.T) {
 		}
 	}
 }
+
+func TestE2ESubagentGetsTheAdviceOnceAtTheCrossing(t *testing.T) {
+	// Given a session whose first reply launches a subagent that starts at 30K,
+	// with the subagent hook installed and turned on
+	bash := func(cmd string) *toolCall {
+		return &toolCall{name: "Bash", input: map[string]any{"command": cmd}}
+	}
+	c := newClaude(t, false,
+		step{size: 30_000, tool: &toolCall{name: "Agent", input: map[string]any{
+			"description": "probe", "prompt": "run true", "subagent_type": "general-purpose", "run_in_background": false}}},
+		step{size: 30_000, tool: bash("true")},
+		// Claude Code writes a subagent's transcript with a lag: a tool that runs
+		// for a while, as real ones do, lets the request before it reach the file.
+		step{size: 100_000, tool: bash("sleep 2")},
+		step{size: 105_000, tool: bash("true")},
+		step{size: 106_000},
+		step{size: 31_000})
+	c.allowed = "Agent,Bash"
+	// Claude Code 2.1.301 asks a classifier model whether the Agent call is
+	// safe: two requests the script does not hold, and the call is refused. The
+	// tools here are scripted and the home is a temporary one.
+	c.mode = "bypassPermissions"
+	if err := os.WriteFile(filepath.Join(c.home, ".jalon", "config.yaml"),
+		[]byte("context:\n  advise_tokens: 50000\n  advise_step_tokens: 50000\n  subagent_advice: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var settings map[string]any
+	b, _ := os.ReadFile(c.settings)
+	if err := json.Unmarshal(b, &settings); err != nil {
+		t.Fatal(err)
+	}
+	settings["hooks"].(map[string]any)["PostToolUse"] = []any{map[string]any{"hooks": []any{map[string]any{
+		"type": "command", "command": "'" + jalonBin + "' hook subagent"}}}}
+	b, _ = json.Marshal(settings)
+	if err := os.WriteFile(c.settings, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the subagent's context grows 70K above its first request
+	reqs := c.run("go")
+
+	// Then the subagent's requests after that tool call hold the advice, once,
+	// and no other request does
+	const advice = "this subagent's context holds about 100K tokens, 70K above its first request"
+	if len(reqs) != 6 {
+		t.Fatalf("%d requests, want 6", len(reqs))
+	}
+	for i, req := range reqs {
+		want := 0
+		if i == 3 || i == 4 {
+			want = 1
+		}
+		if n := strings.Count(req, advice); n != want {
+			t.Errorf("request %d holds the advice %d times, want %d", i+1, n, want)
+		}
+	}
+}

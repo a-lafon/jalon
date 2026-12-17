@@ -183,7 +183,7 @@ const adviseAskedPrefix = "Jalon: advice asked"
 // the advice of the turn asked for.
 const reminderPrefix = advisor.ReminderPrefix
 
-const hookUsage = `usage: jalon hook prompt|stop [-client name] [-config path]`
+const hookUsage = `usage: jalon hook prompt|stop|subagent [-client name] [-config path]`
 
 // runHook runs "jalon hook <name>": the prompt hook or the stop hook.
 func runHook(ctx context.Context, args []string, stdin io.Reader, out io.Writer) error {
@@ -193,6 +193,8 @@ func runHook(ctx context.Context, args []string, stdin io.Reader, out io.Writer)
 			return runPromptHook(ctx, args[1:], stdin, out, time.Now())
 		case "stop":
 			return runStopHook(ctx, args[1:], stdin, out, time.Now())
+		case "subagent":
+			return runSubagentHook(ctx, args[1:], stdin, out, time.Now())
 		}
 	}
 	return errors.New(hookUsage)
@@ -443,6 +445,99 @@ func runStopHook(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 		reply, err := stopper.StopReply(
 			strings.ReplaceAll(stopOpening, "{tokens}", strings.TrimSuffix(kTokens, "K"))+body,
 			advisor.MessagePrefix+kTokens+" tokens, a reset proposal follows.")
+		if err != nil {
+			return nil
+		}
+		return reply
+	})
+	_, _ = out.Write(b)
+	return nil
+}
+
+// subagentAdvice is what a subagent's model is told when its context has grown
+// by the threshold above its first request. It finishes its step, then hands
+// back a report the parent can give a fresh subagent; nothing is said of
+// stopping mid-step, nor of any outward action.
+const subagentAdvice = `Jalon: this subagent's context holds about {tokens}K tokens, {grown}K above its first request. Do not stop in
+the middle of a step: finish the one in progress. Then end your work with your final report to the agent that launched
+you, written as a handoff, so that it can give what remains to a fresh subagent: what is done; what was checked, with
+the command or test run and its result in a few words; what was not checked; what remains to do; pitfalls and what not
+to redo. Give exact values word for word (full paths, commits, IDs, error messages). Say in one line of the report that
+it ends there because this context grew.`
+
+// runSubagentHook works as a client's hook on a subagent's tool calls (Claude
+// Code's PostToolUse), which jalon init installs only when
+// context.subagent_advice is on. Once the subagent's context has grown by
+// advise_tokens above its own first request, it tells the subagent's model
+// once to finish its step and hand back a report, and again after each further
+// advise_step_tokens, as the advisor counts a conversation. It runs on every
+// tool call, the main conversation's too, so it outputs nothing and reads no
+// transcript outside a subagent, and reads only the end of the subagent's.
+// Like the other hooks, it never fails the tool call.
+func runSubagentHook(ctx context.Context, args []string, stdin io.Reader, out io.Writer, now time.Time) error {
+	flags := flag.NewFlagSet("hook subagent", flag.ContinueOnError)
+	configPath := flags.String("config", config.DefaultPath(), "path to the config file")
+	clientName := flags.String("client", defaultClient, "coding agent that runs the hook")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	adapter, err := clientFor(*clientName)
+	if err != nil {
+		fmt.Fprintln(stderr, "jalon:", err)
+		return nil
+	}
+	sub, ok := adapter.(client.SubagentAdvisor)
+	if !ok {
+		fmt.Fprintf(stderr, "jalon: %s has no subagent hook\n", *clientName)
+		return nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
+	if err != nil {
+		return nil
+	}
+	ev, ok := sub.ReadSubagent(raw)
+	if !ok || !advisor.SafeSessionID(ev.Session) {
+		return nil
+	}
+
+	b := bounded(ctx, hookTimeout, func() []byte {
+		dir, err := sessionsDir()
+		if err != nil {
+			return nil
+		}
+		cfg, loaded := loadConfig(flags, *configPath)
+		if !loaded || !cfg.Context.Enabled || !cfg.Context.SubagentAdvice {
+			return nil
+		}
+		size := sub.SubagentTail(ev).Size
+		if size <= 0 {
+			return nil
+		}
+		// A compaction inside the subagent shows as a size under half the last
+		// one, which Record takes for one: the advice can then come again.
+		id := advisor.SubagentID(ev.Session, ev.Agent)
+		if advisor.Record(dir, id, size, now, "", false, false) != nil {
+			return nil
+		}
+		st, ok := advisor.Load(dir, id)
+		if !ok {
+			return nil
+		}
+		if st.Floor == 0 {
+			if floor, ok := sub.SubagentFloor(ev); ok && advisor.SetFloor(dir, id, floor) == nil {
+				st.Floor = floor
+			}
+		}
+		advice, _ := advisor.Advise(advisor.State{LastAdvised: st.LastAdvised}, st.Size, st.Floor,
+			advisor.Config{AdviseTokens: cfg.Context.AdviseTokens, StepTokens: cfg.Context.AdviseStepTokens})
+		// Recorded before it is shown, so the next tool call does not repeat it.
+		if advice.Kind != advisor.Reset || advisor.MarkAdvised(dir, id, st.Size, now, "", adviceVersion()) != nil {
+			return nil
+		}
+		reply, err := sub.SubagentReply(strings.NewReplacer(
+			"{tokens}", strings.TrimSuffix(cli.TokensK(float64(st.Size)), "K"),
+			"{grown}", strings.TrimSuffix(cli.TokensK(float64(st.Size-st.Floor)), "K"),
+		).Replace(subagentAdvice))
 		if err != nil {
 			return nil
 		}

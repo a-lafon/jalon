@@ -96,6 +96,31 @@ type Stopper interface {
 	StopReply(reason, userMessage string) ([]byte, error)
 }
 
+// Subagent is a tool event inside a subagent: the session it runs in, its own
+// ID, and a client-specific handle to its record.
+type Subagent struct {
+	Session, Agent string
+	// Ref is the handle to the subagent's own record. Claude Code: its
+	// transcript path.
+	Ref string
+}
+
+// SubagentAdvisor is implemented by adapters whose client runs a hook inside
+// subagents, on their tool calls, that can add context to the subagent's model.
+type SubagentAdvisor interface {
+	// ReadSubagent parses the hook input; false when the hook did not fire in
+	// a subagent.
+	ReadSubagent(stdin []byte) (Subagent, bool)
+	// SubagentTail reads the end of the subagent's record: Size only.
+	SubagentTail(Subagent) Tail
+	// SubagentFloor is the size of the subagent's first request, false when it
+	// cannot be told yet.
+	SubagentFloor(Subagent) (int, bool)
+	// SubagentReply formats the hook output that gives modelContext to the
+	// subagent's model.
+	SubagentReply(modelContext string) ([]byte, error)
+}
+
 // Commands are what the user types to reset a context in this client.
 type Commands struct {
 	Clear   string // starts an empty conversation, e.g. "/clear"
@@ -153,9 +178,10 @@ type Adapter interface {
 type Installer interface {
 	// SettingsPath is the client's default settings file.
 	SettingsPath() (string, error)
-	// Install returns the settings with the hooks running exe, and what
-	// display asks of the status line, plus what it did and why.
-	Install(settings []byte, exe string, display Display) ([]byte, []string, error)
+	// Install returns the settings with the hooks running exe, the subagent
+	// hook only with subagents, and what display asks of the status line, plus
+	// what it did and why.
+	Install(settings []byte, exe string, display Display, subagents bool) ([]byte, []string, error)
 	// Uninstall returns the settings without the commands Jalon installed.
 	Uninstall(settings []byte) ([]byte, []string, error)
 }

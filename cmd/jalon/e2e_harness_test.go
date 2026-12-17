@@ -252,6 +252,9 @@ type claudeEnv struct {
 	// allowed are the tools the client may run without asking, for a scenario
 	// whose script makes tool calls.
 	allowed string
+	// mode is the permission mode, for a scenario whose tool call a client
+	// version would first send to a safety classifier the fake API cannot be.
+	mode string
 }
 
 // newClaude sets up the isolated client against a fake API serving script.
@@ -332,6 +335,9 @@ func (e *claudeEnv) run(prompt string) []string {
 	args := []string{"-p", prompt, "--settings", e.settings, "--model", "claude-haiku-5-5"}
 	if e.allowed != "" {
 		args = append(args, "--allowedTools", e.allowed)
+	}
+	if e.mode != "" {
+		args = append(args, "--permission-mode", e.mode)
 	}
 	if id := e.session(); id != "" {
 		args = append(args, "--resume", id)

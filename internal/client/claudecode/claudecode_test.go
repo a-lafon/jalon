@@ -231,3 +231,44 @@ func TestReadPromptDirIsTheProjectDirectory(t *testing.T) {
 		}
 	})
 }
+
+func TestReadSubagent(t *testing.T) {
+	in := `{"session_id":"abc-1","transcript_path":"/t/abc-1.jsonl","agent_id":"a3f","agent_type":"general-purpose","hook_event_name":"PostToolUse","tool_name":"Bash"}`
+	got, ok := Adapter{}.ReadSubagent([]byte(in))
+	want := client.Subagent{Session: "abc-1", Agent: "a3f", Ref: "/t/abc-1/subagents/agent-a3f.jsonl"}
+	if !ok || got != want {
+		t.Errorf("subagent = %+v, %v, want %+v", got, ok, want)
+	}
+	for name, in := range map[string]string{
+		"main conversation": `{"session_id":"abc-1","transcript_path":"/t/abc-1.jsonl","hook_event_name":"PostToolUse"}`,
+		"unsafe agent id":   `{"session_id":"abc-1","transcript_path":"/t/abc-1.jsonl","agent_id":"../../x"}`,
+		"no transcript":     `{"session_id":"abc-1","agent_id":"a3f"}`,
+		"not json":          `not json`,
+	} {
+		if _, ok := (Adapter{}).ReadSubagent([]byte(in)); ok {
+			t.Errorf("%s: read as a subagent", name)
+		}
+	}
+}
+
+func TestSubagentSizeAndFloorReadTheSidechain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent-a3f.jsonl")
+	lines := `{"type":"user","isSidechain":true,"message":{"content":"task"}}
+{"type":"assistant","isSidechain":true,"message":{"usage":{"input_tokens":3,"cache_read_input_tokens":29997}}}
+{"type":"assistant","isSidechain":true,"message":{"usage":{"input_tokens":5,"cache_read_input_tokens":184995}}}
+`
+	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := client.Subagent{Ref: path}
+	if got := (Adapter{}).SubagentTail(s).Size; got != 185_000 {
+		t.Errorf("size = %d, want 185000", got)
+	}
+	if got, ok := (Adapter{}).SubagentFloor(s); !ok || got != 30_000 {
+		t.Errorf("floor = %d, %v, want 30000", got, ok)
+	}
+	// The main conversation's readers still skip those entries.
+	if got := readTail(path, "", false, false, "").Size; got != 0 {
+		t.Errorf("main size = %d, want 0", got)
+	}
+}

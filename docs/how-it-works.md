@@ -98,6 +98,16 @@ Why: Claude Code compacts idle conversations itself in Claude Desktop and VS Cod
 
 Its cost is what any compaction loses. On four of my conversations, a compaction kept about three quarters of the exact facts a later question asked for (paths, IDs, decisions), and giving the summarizer Jalon's instructions did not measurably change that, so the mod gives none. Set it, for instance at `idle_compact_tokens: 50000`, if you would rather lose some details than pay for the whole context after each long pause. A background command still running is not seen, only agents.
 
+## Advice inside a subagent
+
+Off by default. No hook advises a subagent otherwise: the advice goes to the conversation you type in, and a subagent given a whole task (implement a ticket, write a pull request, a long web search) can grow its own context far past the threshold before it hands back. Set `context.subagent_advice: true`, then run `jalon init`: it adds a third hook, `jalon hook subagent`, on Claude Code's `PostToolUse` event. Turned off again, the next `jalon init` removes it. While it is not installed, nothing runs on a tool call.
+
+Claude Code runs that hook after every tool call, the main conversation's and each subagent's, and gives it the subagent's ID inside a subagent. Outside one the hook exits at once. Inside one it reads the end of the subagent's own transcript, as the prompt hook reads the conversation's, and counts the growth above the subagent's first request with the same `advise_tokens` and `advise_step_tokens`. At the crossing it adds a note to the subagent's model, next to the tool result: finish the step in progress, then end with the report to the agent that launched it, written like a handoff (what is done; what was checked, with the command or test and its result; what was not checked; what remains; pitfalls), so that the rest can go to a fresh subagent. It is not told to stop in the middle of a step, and nothing is said to the parent or to you. Each subagent gets the note once, and again after each further `advise_step_tokens`; a compaction inside the subagent starts the count again. Its state is a file per subagent next to the session's, removed after the same 7 days.
+
+Checked with Claude Code 2.1.351, where the hook's input inside a subagent carries `agent_id` and the session's transcript path, and the subagent's transcript sits in `<session>/subagents/agent-<agent_id>.jsonl`. Claude Code writes that file with a lag: in a test, a request was not in it yet when the tool call after it ended some 50 ms later, and was after a 2-second tool call. The note can then come one tool call or more after the crossing. On one machine, the hook took 6 to 17 ms per call, against a 27 MB subagent transcript, and 5 to 14 ms on a tool call of the main conversation.
+
+Not measured: whether a subagent that hands back early, plus the fresh one that takes over, costs less than one that goes on. The new subagent starts again at its own starting size and must find again what the report leaves out.
+
 ## What Jalon reads and writes
 
 What Jalon reads from a transcript belongs to a format internal to Claude Code, not a published one: the usage of the last request, which gives the context size, the `compact_boundary` entry, which tells Jalon a compaction reset the conversation, and the `tool_use` and `tool_result` blocks the advice names the largest tool results from. Should that entry disappear in a later version, Jalon falls back to the size test, a size that fell under half the previous one. Any Claude Code version can change that format: the list of largest tool results then goes empty, and the advice comes without it.
@@ -110,6 +120,7 @@ Jalon writes only:
   - only in a session you typed in, not one a program started with `claude -p`. A program that resumes a session you typed in is not detected by the prompt hook;
 - **a note to keep the handoff up to date**, added by the prompt hook to the model's context on each prompt you type after the advice's handoff was written, until a compaction or the next advice;
 - **`.jalon/handoffs/`** in your project, with its `.gitignore`; the model writes the handoff files when you take that option;
+- **a note to a subagent** whose context grew past the threshold, added by the subagent hook to that subagent's context, only when [advice inside a subagent](#advice-inside-a-subagent) is on;
 - **`~/.claude/settings.json`**, only when you run `jalon init`, with a `.jalon.bak` backup;
 - **`~/.claude/skills/jalon-*/`**, when you run `jalon init` without `--skill=false`: the five `/jalon-*` skills, which only you invoke, so their descriptions are not added to the starting context (checked with Claude Code 2.1.296 for one, 2.1.302 for five); a later `jalon init` updates them, and never replaces a skill it did not write;
 - **`~/.jalon/`**: its session state, its config when `jalon init` sets a threshold, and `idle-compact.log` when [idle compaction](#idle-compaction) is on.
