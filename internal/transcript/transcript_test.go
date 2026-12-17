@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -929,5 +930,124 @@ func TestToolCallTargetIsOneBoundedLine(t *testing.T) {
 	}
 	if got := ToolCalls(raw); got[0].Target != "first line second line third" {
 		t.Errorf("command target = %q, want the lines joined", got[0].Target)
+	}
+}
+
+// The entries Claude Code writes before a conversation's first request: the
+// attachments rendered into its messages, the prompt, the request's shape and
+// message blobs, and the api-request entry that names them.
+var startLines = map[string]string{
+	"hook":     `{"type":"attachment","uuid":"h1","timestamp":"2026-10-06T08:00:00Z","attachment":{"type":"hook_success","hookName":"SessionStart:startup","hookEvent":"SessionStart","content":"xxxx"},"rendered":[{"content":"xxxx"}]}`,
+	"skills":   `{"type":"attachment","uuid":"h2","timestamp":"2026-10-06T08:00:00Z","attachment":{"type":"skill_listing","content":"xxxxxxxx"},"rendered":[{"content":"xxxxxxxxxxxxxxxxxxxx"}]}`,
+	"agents":   `{"type":"attachment","uuid":"h3","timestamp":"2026-10-06T08:00:00Z","attachment":{"type":"agent_listing_delta"},"rendered":[{"content":"xxxxxxxxxx"}]}`,
+	"deferred": `{"type":"attachment","uuid":"h4","timestamp":"2026-10-06T08:00:00Z","attachment":{"type":"deferred_tools_delta","addedNames":["a","b"]},"rendered":[{"content":"a\nb"}]}`,
+	"mcp":      `{"type":"attachment","uuid":"h5","timestamp":"2026-10-06T08:00:00Z","attachment":{"type":"mcp_instructions_delta","addedNames":["one","two"],"addedBlocks":["## one\nxxxxxx","## two\nxx"]},"rendered":[{"content":"heading\n## one\nxxxxxx\n## two\nxx"}]}`,
+	"instr":    `{"type":"attachment","uuid":"h6","timestamp":"2026-10-06T08:00:00Z","attachment":{"type":"instructions","files":[{"path":"/p/CLAUDE.md","type":"Project","content":"xxxxxxxxxx"},{"path":"/m/MEMORY.md","type":"AutoMem","content":"éé"}]},"rendered":[{"content":[{"type":"text","text":"xxxxxxxxxx"},{"type":"text","text":"éé"}]}]}`,
+	"env":      `{"type":"attachment","uuid":"h7","timestamp":"2026-10-06T08:00:00Z","attachment":{"type":"environment"},"rendered":[{"content":"xxx"}]}`,
+	"snapshot": `{"type":"attachment","uuid":"h8","timestamp":"2026-10-06T08:00:00Z","attachment":{"type":"prompt_snapshot","systemPrompt":["xxxx"]}}`,
+	"shape":    `{"type":"api-request-shape","shapeHash":"s1","shape":{"system":[{"type":"text","text":"xxxx"}],"tools":[{"name":"Bash","description":"xx"},{"name":"Unused","description":"xxxxxxxxxxxx"}]}}`,
+	"blob1":    `{"type":"api-request-blob","hash":"b1","message":{"role":"user","content":"xxxx"}}`,
+	"blob2":    `{"type":"api-request-blob","hash":"b2","message":{"role":"system","content":"xxxxxxxx"}}`,
+	"request":  `{"type":"api-request","id":"r1","shapeHash":"s1","keep":0,"tail":["b1","b2"]}`,
+	"bash":     `{"type":"assistant","uuid":"a2","timestamp":"2026-10-06T08:00:02Z","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}],"usage":{"input_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":900,"output_tokens":5}}}`,
+	"later":    `{"type":"attachment","uuid":"h9","timestamp":"2026-10-06T08:00:03Z","attachment":{"type":"hook_success","hookName":"PostToolUse:Bash","content":"x"},"rendered":[{"content":"xxxxxxxxxxxxxxxxxxxx"}]}`,
+}
+
+// runes is the size the reader gives a part: the characters of its JSON.
+func runes(t *testing.T, line, field string) int {
+	t.Helper()
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(line), &m); err != nil {
+		t.Fatal(err)
+	}
+	return len([]rune(string(m[field])))
+}
+
+func TestStartOfTheFirstRequest(t *testing.T) {
+	lines := maps.Clone(startLines)
+	lines["prompt"] = humanText("2026-10-06T08:00:01Z", "first")
+	var shape struct {
+		Shape struct {
+			System json.RawMessage   `json:"system"`
+			Tools  []json.RawMessage `json:"tools"`
+		} `json:"shape"`
+	}
+	if err := json.Unmarshal([]byte(lines["shape"]), &shape); err != nil {
+		t.Fatal(err)
+	}
+	shapeParts := []Part{{PartSystem, "", len(shape.Shape.System)},
+		{PartTool, "Bash", len(shape.Shape.Tools[0])}, {PartTool, "Unused", len(shape.Shape.Tools[1])}}
+	request := shapeParts[0].Chars + shapeParts[1].Chars + shapeParts[2].Chars +
+		runes(t, lines["blob1"], "message") + runes(t, lines["blob2"], "message")
+	rendered := func(name string) int { return runes(t, lines[name], "rendered") }
+	hook := Part{PartHook, "SessionStart:startup", rendered("hook")}
+	env := Part{PartOther, "environment", rendered("env")}
+	// The memory is its file's content, "éé" with its quotes: 4 characters.
+	all := append([]Part{
+		hook,
+		{PartSkills, "", rendered("skills")},
+		{PartAgents, "", rendered("agents")},
+		{PartDeferred, "", rendered("deferred")},
+		{PartMCP, "one", len(`"## one\nxxxxxx"`)},
+		{PartMCP, "two", len(`"## two\nxx"`)},
+		{PartMemory, "", 4},
+		{PartInstructions, "", rendered("instr") - 4},
+		env,
+		{PartPrompt, "", runes(t, lines["prompt"], "message")},
+	}, shapeParts...)
+
+	tests := []struct {
+		name  string
+		lines []string
+		chars int
+		parts []Part
+	}{
+		// What comes after the request, as a later hook's output, is left out.
+		{"the request and its parts", []string{"hook", "skills", "agents", "deferred", "mcp", "instr", "env", "snapshot",
+			"prompt", "shape", "blob1", "blob2", "request", "bash", "later"}, request, all},
+		{"a blob missing", []string{"hook", "shape", "blob1", "request", "bash"}, 0, append([]Part{hook}, shapeParts...)},
+		// An older transcript holds no request: its answer ends the first request.
+		{"no request entry", []string{"hook", "env", "bash", "later"}, 0, []Part{hook, env}},
+	}
+	byName := func(a, b Part) int { return strings.Compare(a.Kind+a.Name, b.Kind+b.Name) }
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var text []string
+			for _, l := range tt.lines {
+				text = append(text, lines[l])
+			}
+			r := NewReader()
+			c, err := r.Read("/p/s1.jsonl", strings.NewReader(strings.Join(text, "\n")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Start.Chars != tt.chars {
+				t.Errorf("request = %d characters, want %d", c.Start.Chars, tt.chars)
+			}
+			slices.SortFunc(c.Start.Parts, byName)
+			slices.SortFunc(tt.parts, byName)
+			if !slices.Equal(c.Start.Parts, tt.parts) {
+				t.Errorf("parts =\n%+v\nwant\n%+v", c.Start.Parts, tt.parts)
+			}
+			if !maps.Equal(c.Calls, map[string]int{"Bash": 1}) {
+				t.Errorf("calls = %v, want one Bash", c.Calls)
+			}
+			if r.Coverage.Skipped != 0 {
+				t.Errorf("coverage = %+v", r.Coverage)
+			}
+		})
+	}
+}
+
+func TestToolCallsCountOnceAcrossFiles(t *testing.T) {
+	r := NewReader()
+	for _, name := range []string{"/p/s1.jsonl", "/p/s2.jsonl"} {
+		c, err := r.Read(name, strings.NewReader(humanText("2026-10-06T08:00:01Z", "first")+"\n"+startLines["bash"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := map[string]int{"Bash": 1}; name == "/p/s1.jsonl" && !maps.Equal(c.Calls, want) || name == "/p/s2.jsonl" && len(c.Calls) != 0 {
+			t.Errorf("%s: calls = %v", name, c.Calls)
+		}
 	}
 }

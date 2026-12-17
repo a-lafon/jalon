@@ -117,7 +117,11 @@ type Floor struct {
 	// FloorRead the part of them that was the floor: the lesser of each and
 	// PromptTokens.
 	PromptRead, FloorRead int64
-	requests              []transcript.Request
+	// Start is what its first request was made of, and Calls its tool calls
+	// by tool name.
+	Start    transcript.Start
+	Calls    map[string]int
+	requests []transcript.Request
 }
 
 // sumRequests sets the sums of the floor over its requests made when in says so.
@@ -195,7 +199,8 @@ func simulateOne(res *Result, c transcript.Conversation, cuts []cut, p Params) {
 	floor := 0
 	if len(c.Requests) > 0 {
 		floor = c.Requests[0].PromptTokens
-		f := Floor{Time: c.Requests[0].Time, PromptTokens: floor, Project: c.Project, Cwd: c.Cwd, requests: c.Requests}
+		f := Floor{Time: c.Requests[0].Time, PromptTokens: floor, Project: c.Project, Cwd: c.Cwd,
+			Start: c.Start, Calls: c.Calls, requests: c.Requests}
 		res.Floors = append(res.Floors, f.sumRequests(func(time.Time) bool { return true }))
 	}
 	var (

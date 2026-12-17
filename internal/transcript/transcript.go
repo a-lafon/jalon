@@ -3,7 +3,8 @@
 // versions, so the reader keeps only what the context report needs, skips what
 // it cannot interpret and counts it, so a format change shows up as low coverage
 // instead of wrong numbers. It keeps sizes, the paths of handoff files, the
-// working directory and the start of each prompt a person typed, no other
+// working directory, the start of each prompt a person typed, and the names of
+// the tools, hooks and MCP servers the first request was made of, no other
 // conversation text.
 package transcript
 
@@ -23,6 +24,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/a-lafon/jalon/internal/advisor"
 	"github.com/a-lafon/jalon/internal/handoff"
@@ -59,7 +61,46 @@ type Conversation struct {
 	Writes []Write
 	// Subagents are the subagents of the session, read from their own files.
 	Subagents []Subagent
+	// Start is what its first request was made of, and Calls the number of
+	// tool calls of the main thread by tool name.
+	Start Start
+	Calls map[string]int
 }
+
+// Start is what the first request of a conversation was made of, as far as the
+// transcript holds it. Sizes are characters of the JSON Claude Code recorded,
+// an estimate of the weight of each part, not tokens.
+type Start struct {
+	// Chars is the size of the whole request: its system prompt, its tool
+	// definitions and its messages, 0 when the transcript does not hold them.
+	Chars int
+	// Parts are the components found, merged by kind and name.
+	Parts []Part
+}
+
+// Part is one component of a first request.
+type Part struct {
+	// Kind is one of the Part constants; Name tells which one for a tool, a
+	// hook, an MCP server or another attachment, "" for the others.
+	Kind, Name string
+	Chars      int
+}
+
+// The kinds of Part. The system prompt and the tools come from the request's
+// shape record, the others from the entries written before the request.
+const (
+	PartSystem       = "system prompt"
+	PartTool         = "tool"
+	PartHook         = "hook output"
+	PartSkills       = "skills list"
+	PartAgents       = "agents list"
+	PartDeferred     = "deferred tool names"
+	PartMCP          = "MCP instructions"
+	PartInstructions = "CLAUDE.md and instructions"
+	PartMemory       = "memory"
+	PartPrompt       = "first prompt"
+	PartOther        = "attachment"
+)
 
 // Subagent is one subagent of a conversation, of which only the requests are
 // kept: their Turn is always 0.
@@ -186,7 +227,8 @@ func (c Coverage) SkippedShare() float64 {
 
 // ignoredTypes are the entry types seen in transcripts that carry no context
 // size. A type that is neither here nor interpreted is counted as skipped. An
-// attachment is interpreted when it is an advice of a hook.
+// attachment is interpreted when it is an advice of a hook, and the api-request
+// entries when they describe the first request.
 var ignoredTypes = map[string]bool{
 	"attachment": true, "queue-operation": true, "ai-title": true, "last-prompt": true,
 	"file-history-snapshot": true, "file-history-delta": true, "mode": true,
@@ -395,14 +437,21 @@ func (r *Reader) Read(name string, rd io.Reader) (Conversation, error) {
 
 	var pending *Turn // a user prompt that has not been answered yet
 	lastMessageID := ""
+	start := &startReader{shapes: map[string][]Part{}, blobs: map[string]int{}}
 	for {
 		line, err := br.ReadBytes('\n')
 		if line = bytes.TrimSpace(line); len(line) > 0 {
 			r.Coverage.Read++
 			var e entry
-			if json.Unmarshal(line, &e) != nil || e.Type == "" {
+			switch {
+			case json.Unmarshal(line, &e) != nil || e.Type == "":
 				r.Coverage.Skipped++
-			} else {
+			case !start.done && start.read(&conv, e, line):
+				r.Coverage.Interpreted++
+			default:
+				if e.Type == "assistant" && !e.IsSidechain {
+					start.done = true // the first request was answered
+				}
 				r.add(&conv, &pending, &lastMessageID, e)
 			}
 		}
@@ -416,6 +465,155 @@ func (r *Reader) Read(name string, rd io.Reader) (Conversation, error) {
 			return conv, fmt.Errorf("read %s: %w", name, err)
 		}
 	}
+}
+
+// startReader collects what the first request of a conversation is made of,
+// from the entries written before it: the request's shape (system prompt and
+// tool definitions, by hash), its message blobs (by hash), the attachments
+// rendered into its messages, and the first prompt. The api-request entry that
+// names the shape and the blobs of the request ends it; so does an answer, in
+// transcripts that hold no such entry.
+type startReader struct {
+	done   bool
+	shapes map[string][]Part // the system prompt and tools of each shape
+	blobs  map[string]int    // the size of each message blob
+}
+
+// read records e if it describes the first request, and reports whether it was
+// an api-request entry that did, which nothing else reads; one without its hash
+// is left to add, which counts it as known and unused. The attachments and the
+// prompt go on to add as well.
+func (s *startReader) read(conv *Conversation, e entry, line []byte) bool {
+	switch {
+	case e.Type == "api-request-shape":
+		var rec struct {
+			ShapeHash string `json:"shapeHash"`
+			Shape     struct {
+				System json.RawMessage   `json:"system"`
+				Tools  []json.RawMessage `json:"tools"`
+			} `json:"shape"`
+		}
+		if json.Unmarshal(line, &rec) != nil || rec.ShapeHash == "" {
+			return false
+		}
+		parts := []Part{{Kind: PartSystem, Chars: utf8.RuneCount(rec.Shape.System)}}
+		for _, t := range rec.Shape.Tools {
+			var tool struct {
+				Name string `json:"name"`
+			}
+			_ = json.Unmarshal(t, &tool)
+			parts = append(parts, Part{Kind: PartTool, Name: tool.Name, Chars: utf8.RuneCount(t)})
+		}
+		s.shapes[rec.ShapeHash] = parts
+		return true
+	case e.Type == "api-request-blob":
+		var rec struct {
+			Hash    string          `json:"hash"`
+			Message json.RawMessage `json:"message"`
+		}
+		if json.Unmarshal(line, &rec) != nil || rec.Hash == "" {
+			return false
+		}
+		s.blobs[rec.Hash] = utf8.RuneCount(rec.Message)
+		return true
+	case e.Type == "api-request":
+		var rec struct {
+			ShapeHash string   `json:"shapeHash"`
+			Tail      []string `json:"tail"`
+		}
+		if json.Unmarshal(line, &rec) != nil || rec.ShapeHash == "" {
+			return false
+		}
+		s.done = true
+		shape, ok := s.shapes[rec.ShapeHash]
+		if !ok {
+			return true
+		}
+		chars := 0
+		for _, p := range shape {
+			conv.Start.add(p.Kind, p.Name, p.Chars)
+			chars += p.Chars
+		}
+		for _, h := range rec.Tail {
+			n, ok := s.blobs[h]
+			if !ok {
+				return true // a message is missing: the request's size is unknown
+			}
+			chars += n
+		}
+		conv.Start.Chars = chars
+		return true
+	case e.IsSidechain:
+	case e.Type == "user":
+		conv.Start.add(PartPrompt, "", utf8.RuneCount(e.Message))
+	case e.Type == "attachment":
+		s.attachment(conv, line)
+	}
+	return false
+}
+
+// attachment records the part an attachment entry adds to the first request:
+// what Claude Code rendered of it into the messages, which an attachment that
+// is not sent lacks.
+func (s *startReader) attachment(conv *Conversation, line []byte) {
+	var rec struct {
+		Rendered   json.RawMessage `json:"rendered"`
+		Attachment struct {
+			Type        string            `json:"type"`
+			HookName    string            `json:"hookName"`
+			AddedNames  []string          `json:"addedNames"`
+			AddedBlocks []json.RawMessage `json:"addedBlocks"`
+			Files       []struct {
+				Type    string          `json:"type"`
+				Content json.RawMessage `json:"content"`
+			} `json:"files"`
+		} `json:"attachment"`
+	}
+	if json.Unmarshal(line, &rec) != nil || len(rec.Rendered) == 0 {
+		return
+	}
+	a, chars := rec.Attachment, utf8.RuneCount(rec.Rendered)
+	switch {
+	case a.HookName != "":
+		conv.Start.add(PartHook, a.HookName, chars)
+	case a.Type == "skill_listing":
+		conv.Start.add(PartSkills, "", chars)
+	case a.Type == "agent_listing_delta":
+		conv.Start.add(PartAgents, "", chars)
+	case a.Type == "deferred_tools_delta":
+		conv.Start.add(PartDeferred, "", chars)
+	case a.Type == "mcp_instructions_delta" && len(a.AddedNames) == len(a.AddedBlocks):
+		// One block per server; the heading they share is left to the gap.
+		for i, name := range a.AddedNames {
+			conv.Start.add(PartMCP, name, utf8.RuneCount(a.AddedBlocks[i]))
+		}
+	case a.Type == "instructions":
+		// The auto memory comes as files of its own among the instructions.
+		memory := 0
+		for _, f := range a.Files {
+			if f.Type == "AutoMem" {
+				memory += utf8.RuneCount(f.Content)
+			}
+		}
+		conv.Start.add(PartMemory, "", min(memory, chars))
+		conv.Start.add(PartInstructions, "", chars-min(memory, chars))
+	default:
+		conv.Start.add(PartOther, a.Type, chars)
+	}
+}
+
+// add adds chars to the part of that kind and name, created if needed.
+func (s *Start) add(kind, name string, chars int) {
+	if chars == 0 {
+		return
+	}
+	for i := range s.Parts {
+		if s.Parts[i].Kind == kind && s.Parts[i].Name == name {
+			s.Parts[i].Chars += chars
+			return
+		}
+	}
+	s.Parts = append(s.Parts, Part{Kind: kind, Name: name, Chars: chars})
 }
 
 // add folds one entry into the conversation and updates the coverage.
@@ -511,6 +709,17 @@ func (r *Reader) add(conv *Conversation, pending **Turn, lastMessageID *string, 
 		}
 		conv.Blocks = append(conv.Blocks, block)
 		conv.Writes = append(conv.Writes, handoffWrites(m.Content, ts)...)
+		for _, call := range ToolCalls(m.Content) {
+			// The same call copied into the next session's file counts once.
+			if call.ID != "" && r.seen["tool:"+call.ID] {
+				continue
+			}
+			r.seen["tool:"+call.ID] = call.ID != ""
+			if conv.Calls == nil {
+				conv.Calls = map[string]int{}
+			}
+			conv.Calls[call.Tool]++
+		}
 		// A synthetic message, such as "Prompt is too long", answers no advice.
 		if m.Usage == nil || m.Usage.Input+m.Usage.CacheRead+m.Usage.CacheCreate > 0 {
 			noteReply(conv, m.Content)

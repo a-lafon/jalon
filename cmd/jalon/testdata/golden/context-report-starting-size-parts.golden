@@ -1,0 +1,23 @@
+
+Starting size of the conversations (first request, transcripts)
+  3 conversations: p10 40K  p50 60K  p90 62K  max 62K tokens; a reset cannot remove it, the advice counts the growth above it
+  20% of the prompt tokens read by the conversations that started in this period was this starting size (0.3M of 1.6M), which no reset can remove
+  by project, most prompt tokens read as starting size first (share of the prompt tokens its conversations read):
+    ~/app    2 conversations  244K as starting size  p50 60K  max 62K  20%
+    ~/notes  1 conversation   80K as starting size   p50 40K  max 40K  20%
+  what the first request of ~/app is made of, in its latest conversation (2026-10-12 09:05), heaviest first; characters of the JSON the transcript holds, an estimate, not tokens; calls made in the main thread of its 2 conversations of this period:
+    skills list                       30,000  0 Skill calls
+    hook output SessionStart:startup  14,000  -
+    deferred tool names               13,500  12 ToolSearch calls
+    system prompt                     12,000  -
+    agents list                       9,800   3 Agent calls
+    CLAUDE.md and instructions        9,200   -
+    tool Planner                      5,800   0 calls
+    tool Bash                         3,700   1,240 calls
+    MCP instructions plugin:kit:db    3,300   2 calls of its tools
+    attachment environment            3,000   -
+    MCP instructions docs             2,100   0 calls of its tools
+    first prompt                      700     -
+  these components make 107,100 of the 151,000 characters of that request (71%); the rest is the framing of its messages; it measured 62K tokens
+  not found in the transcript: memory
+  heaviest never called in this period, worth removing if you do not need them (nothing was changed): tool Planner (5,800), MCP instructions docs (2,100)
