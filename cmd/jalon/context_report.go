@@ -562,9 +562,10 @@ func printStartParts(out io.Writer, l projectLine) {
 	if len(missing) > 0 {
 		fmt.Fprintf(out, "  not found in the transcript: %s\n", strings.Join(missing, ", "))
 	}
+	// The skills list is left out: a skill typed as a slash command is no call.
 	var unused []string
 	for _, p := range parts {
-		if n, _, ok := partCalls(p, calls); ok && n == 0 && len(unused) < maxUnused {
+		if n, _, ok := partCalls(p, calls); ok && n == 0 && p.Kind != transcript.PartSkills && len(unused) < maxUnused {
 			unused = append(unused, fmt.Sprintf("%s (%s)", partName(p), cli.Thousands(int64(p.Chars))))
 		}
 	}

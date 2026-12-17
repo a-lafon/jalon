@@ -20,4 +20,4 @@ Starting size of the conversations (first request, transcripts)
     first prompt                      700     -
   these components make 107,100 of the 151,000 characters of that request (71%); the rest is the framing of its messages; it measured 62K tokens
   not found in the transcript: memory
-  heaviest never called in this period, worth removing if you do not need them (nothing was changed): skills list (30,000), tool Planner (5,800), MCP instructions docs (2,100)
+  heaviest never called in this period, worth removing if you do not need them (nothing was changed): tool Planner (5,800), MCP instructions docs (2,100)
