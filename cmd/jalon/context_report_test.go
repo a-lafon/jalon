@@ -657,3 +657,16 @@ func TestContextReportFailsWithoutTranscriptsDirectory(t *testing.T) {
 		t.Errorf("the report printed %q before failing", out.String())
 	}
 }
+
+func TestSubagentTypesAreCapped(t *testing.T) {
+	s := ctxreport.Subagents{Runs: []ctxreport.SubagentRun{{Requests: 1, First: 1, Peak: 1, Read: 1}}, Read: 1}
+	for i := range maxAgentTypes + 2 {
+		s.Types = append(s.Types, ctxreport.SubagentType{Type: fmt.Sprintf("type-%02d", i), Runs: 1, Read: 1})
+	}
+	var out bytes.Buffer
+	printSubagents(&out, s, 200_000)
+	got := out.String()
+	if !strings.Contains(got, "type-09") || strings.Contains(got, "type-10") || !strings.Contains(got, "    2 more agent types not shown\n") {
+		t.Errorf("agent types not capped at %d:\n%s", maxAgentTypes, got)
+	}
+}

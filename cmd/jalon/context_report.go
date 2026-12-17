@@ -435,11 +435,13 @@ func printTranscriptPeriod(out io.Writer, r ctxreport.Result, p ctxreport.Params
 	}
 }
 
-// maxSubagents is the number of subagents the subagents section lists, and
-// maxTools the number of tools named for each.
+// maxSubagents is the number of subagents the subagents section lists,
+// maxTools the number of tools named for each, and maxAgentTypes the number of
+// agent types listed.
 const (
-	maxSubagents = 5
-	maxTools     = 3
+	maxSubagents  = 5
+	maxTools      = 3
+	maxAgentTypes = 10
 )
 
 // printSubagents prints the subagents that started in a period: what they read,
@@ -463,10 +465,13 @@ func printSubagents(out io.Writer, s ctxreport.Subagents, adviseTokens int) {
 	fmt.Fprintln(out, "  by agent type:")
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "    type\tsubagents\tread\tstarting size read again")
-	for _, t := range s.Types {
+	for _, t := range s.Types[:min(len(s.Types), maxAgentTypes)] {
 		fmt.Fprintf(w, "    %s\t%d\t%s\t%s\n", subagentType(t.Type), t.Runs, tokensM(t.Read), cli.PercentOf(shareOf(t.StartRead, t.Read)))
 	}
 	w.Flush()
+	if more := len(s.Types) - maxAgentTypes; more > 0 {
+		fmt.Fprintf(out, "    %s not shown\n", cli.Plural(more, "more agent type"))
+	}
 	fmt.Fprintln(out, "  most read:")
 	w = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "    time\ttype\trequests\tfirst\tlargest\tread\ttool calls")
