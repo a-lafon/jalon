@@ -435,34 +435,88 @@ func printTranscriptPeriod(out io.Writer, r ctxreport.Result, p ctxreport.Params
 	}
 }
 
-// maxSubagents is the number of subagents the subagents section lists.
-const maxSubagents = 5
+// maxSubagents is the number of subagents the subagents section lists,
+// maxTools the number of tools named for each, and maxAgentTypes the number of
+// agent types listed.
+const (
+	maxSubagents  = 5
+	maxTools      = 3
+	maxAgentTypes = 10
+)
 
-// printSubagents prints the subagents that started in a period: what they read
-// and how much of it was read by those that grew past the advice threshold.
+// printSubagents prints the subagents that started in a period: what they read,
+// how much of it was their starting size read again, and how much was read by
+// those that grew past the advice threshold.
 func printSubagents(out io.Writer, s ctxreport.Subagents, adviseTokens int) {
 	fmt.Fprintln(out, "\nSubagents (transcripts)")
 	if len(s.Runs) == 0 {
 		fmt.Fprintln(out, "  none in this period")
 		return
 	}
-	fmt.Fprintf(out, "  %s: %s prompt tokens read, %s of the %s read in this period with the main conversations; first requests %s of it\n",
+	fmt.Fprintf(out, "  %s: %s prompt tokens read, %s of the %s read in this period with the main conversations; their starting size, read again at each request, %s of it\n",
 		cli.Plural(len(s.Runs), "subagent"), tokensM(s.Read), cli.PercentOf(shareOf(s.Read, s.Read+s.MainRead)),
-		tokensM(s.Read+s.MainRead), cli.PercentOf(shareOf(s.FirstRead, s.Read)))
+		tokensM(s.Read+s.MainRead), cli.PercentOf(shareOf(s.StartRead, s.Read)))
 	fmt.Fprintf(out, "  %d went past the advice threshold (+%s tokens above their first request): %s of the subagents' prompt tokens; the hooks advise the main conversation only\n",
 		s.Past, cli.Thousands(int64(adviseTokens)), cli.PercentOf(shareOf(s.PastRead, s.Read)))
-	fmt.Fprintln(out, "  most read:")
+	if s.Past > 0 {
+		fmt.Fprintf(out, "  from the request that went past it on, they read %s above their first request, %s of the subagents' prompt tokens: the most an advice inside a subagent could have avoided, an upper bound since a subagent relaunched with a smaller task would read the report handed to it\n",
+			tokensM(s.Beyond), cli.PercentOf(shareOf(s.Beyond, s.Read)))
+	}
+	fmt.Fprintln(out, "  by agent type:")
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "    time\ttype\trequests\tfirst\tlargest\tread")
-	for _, r := range s.Runs[:min(len(s.Runs), maxSubagents)] {
-		kind := r.Type
-		if kind == "" {
-			kind = "-"
-		}
-		fmt.Fprintf(w, "    %s\t%s\t%d\t%s\t%s\t%s\n", r.Time.Local().Format("2006-01-02 15:04"), kind, r.Requests,
-			cli.TokensK(float64(r.First)), cli.TokensK(float64(r.Peak)), tokensM(r.Read))
+	fmt.Fprintln(w, "    type\tsubagents\tread\tstarting size read again")
+	for _, t := range s.Types[:min(len(s.Types), maxAgentTypes)] {
+		fmt.Fprintf(w, "    %s\t%d\t%s\t%s\n", subagentType(t.Type), t.Runs, tokensM(t.Read), cli.PercentOf(shareOf(t.StartRead, t.Read)))
 	}
 	w.Flush()
+	if more := len(s.Types) - maxAgentTypes; more > 0 {
+		fmt.Fprintf(out, "    %s not shown\n", cli.Plural(more, "more agent type"))
+	}
+	fmt.Fprintln(out, "  most read:")
+	w = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "    time\ttype\trequests\tfirst\tlargest\tread\ttool calls")
+	for _, r := range s.Runs[:min(len(s.Runs), maxSubagents)] {
+		fmt.Fprintf(w, "    %s\t%s\t%d\t%s\t%s\t%s\t%s\n", r.Time.Local().Format("2006-01-02 15:04"), subagentType(r.Type), r.Requests,
+			cli.TokensK(float64(r.First)), cli.TokensK(float64(r.Peak)), tokensM(r.Read), toolSplit(r.Tools))
+	}
+	w.Flush()
+}
+
+func subagentType(t string) string {
+	if t == "" {
+		return "-"
+	}
+	return t
+}
+
+// toolSplit names the tools a subagent called the most, with their calls, and
+// sums the others: "Bash 12, Read 4, Grep 2, 3 others".
+func toolSplit(tools map[string]int) string {
+	if len(tools) == 0 {
+		return "-"
+	}
+	names := make([]string, 0, len(tools))
+	for name := range tools {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if tools[names[i]] != tools[names[j]] {
+			return tools[names[i]] > tools[names[j]]
+		}
+		return names[i] < names[j]
+	})
+	parts := make([]string, 0, maxTools+1)
+	for _, name := range names[:min(len(names), maxTools)] {
+		parts = append(parts, fmt.Sprintf("%s %d", name, tools[name]))
+	}
+	others := 0
+	for _, name := range names[min(len(names), maxTools):] {
+		others += tools[name]
+	}
+	if others > 0 {
+		parts = append(parts, fmt.Sprintf("%d others", others))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // maxProjects is the number of projects the starting size section lists.

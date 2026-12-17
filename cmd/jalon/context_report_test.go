@@ -308,8 +308,10 @@ func TestContextReportSubagents(t *testing.T) {
 	}
 	section := out.String()[strings.Index(out.String(), "Subagents (transcripts)"):]
 	for _, want := range []string{
-		"2 subagents: 0.3M prompt tokens read, 25% of the 1.3M read in this period with the main conversations; first requests 9% of it",
+		"2 subagents: 0.3M prompt tokens read, 25% of the 1.3M read in this period with the main conversations; their starting size, read again at each request, 21% of it",
 		"1 went past the advice threshold (+200,000 tokens above their first request): 82% of the subagents' prompt tokens",
+		"from the request that went past it on, they read 0.2M above their first request, 70% of the subagents' prompt tokens",
+		"general-purpose  1          0.3M  15%",
 	} {
 		if !strings.Contains(section, want) {
 			t.Errorf("missing %q in:\n%s", want, section)
@@ -324,6 +326,27 @@ func TestContextReportSubagents(t *testing.T) {
 		!strings.Contains(out.String(), "Subagents (transcripts)\n  none in this period") {
 		t.Errorf("err %v, want no subagent in:\n%s", err, out.String())
 	}
+}
+
+func TestGoldenSubagents(t *testing.T) {
+	at := time.Date(2026, 10, 9, 9, 30, 0, 0, time.Local)
+	s := ctxreport.Subagents{
+		Runs: []ctxreport.SubagentRun{
+			{Time: at, Type: "general-purpose", Requests: 40, First: 30_000, Peak: 260_000, Read: 5_000_000,
+				Tools: map[string]int{"Bash": 20, "Read": 9, "Grep": 4, "Edit": 3, "Write": 1}},
+			{Time: at.Add(time.Hour), Type: "Explore", Requests: 12, First: 25_000, Peak: 60_000, Read: 500_000, Tools: map[string]int{"Read": 8, "Grep": 3}},
+			{Time: at.Add(2 * time.Hour), Requests: 1, First: 15_000, Peak: 15_000, Read: 15_000},
+		},
+		Types: []ctxreport.SubagentType{
+			{Type: "general-purpose", Runs: 1, Read: 5_000_000, StartRead: 1_200_000},
+			{Type: "Explore", Runs: 1, Read: 500_000, StartRead: 300_000},
+			{Runs: 1, Read: 15_000, StartRead: 15_000},
+		},
+		Read: 5_515_000, StartRead: 1_515_000, PastRead: 5_000_000, Beyond: 3_000_000, MainRead: 20_000_000, Past: 1,
+	}
+	var out bytes.Buffer
+	printSubagents(&out, s, 200_000)
+	checkGolden(t, "context-report-subagents.golden", out.String())
 }
 
 func TestGoldenImpact(t *testing.T) {
@@ -632,5 +655,18 @@ func TestContextReportFailsWithoutTranscriptsDirectory(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Errorf("the report printed %q before failing", out.String())
+	}
+}
+
+func TestSubagentTypesAreCapped(t *testing.T) {
+	s := ctxreport.Subagents{Runs: []ctxreport.SubagentRun{{Requests: 1, First: 1, Peak: 1, Read: 1}}, Read: 1}
+	for i := range maxAgentTypes + 2 {
+		s.Types = append(s.Types, ctxreport.SubagentType{Type: fmt.Sprintf("type-%02d", i), Runs: 1, Read: 1})
+	}
+	var out bytes.Buffer
+	printSubagents(&out, s, 200_000)
+	got := out.String()
+	if !strings.Contains(got, "type-09") || strings.Contains(got, "type-10") || !strings.Contains(got, "    2 more agent types not shown\n") {
+		t.Errorf("agent types not capped at %d:\n%s", maxAgentTypes, got)
 	}
 }

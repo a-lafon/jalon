@@ -61,12 +61,14 @@ type Conversation struct {
 	Subagents []Subagent
 }
 
-// Subagent is one subagent of a conversation, of which only the requests are
-// kept: their Turn is always 0.
+// Subagent is one subagent of a conversation, of which only the requests and
+// the tool calls are kept: their Turn is always 0.
 type Subagent struct {
 	// Type is the agentType of its meta file, "" when unknown.
 	Type     string
 	Requests []Request
+	// Tools counts its tool calls by tool name, nil when it made none.
+	Tools map[string]int
 }
 
 // Advice is an advice a hook gave: the prompt hook's system message, or the
@@ -324,6 +326,16 @@ func (r *Reader) readSubagent(path string, rd io.Reader) (Subagent, error) {
 					break
 				}
 				r.Coverage.Interpreted++
+				for _, call := range ToolCalls(m.Content) {
+					if call.ID != "" && r.seen["tool:"+call.ID] {
+						continue // the copy a /clear leaves in the next session
+					}
+					r.seen["tool:"+call.ID] = call.ID != ""
+					if s.Tools == nil {
+						s.Tools = map[string]int{}
+					}
+					s.Tools[call.Tool]++
+				}
 				// Another content block of a request already counted, here or in
 				// the copy of this subagent that a /clear leaves in the next session.
 				if m.Usage == nil || (m.ID != "" && r.seen["msg:"+m.ID]) {
