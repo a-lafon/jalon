@@ -64,3 +64,17 @@ ls .jalon/handoffs/*/*-<thread>-*
 ```
 
 Each handoff starts with `Follows: <parent>`, except the first of a thread, then `Session: <session ID>`, which names the conversation's transcript. The parent is a path relative to `.jalon/handoffs/`. A handoff with the date in its file name and no day folder, `2026-10-09-1358-r4sefxw4-advisor.md`, is recognized too.
+
+## Across threads
+
+Nothing but a cited file links one thread to another. `jalon handoffs -about <path or words>` lists the handoffs of every thread of the project that cite that path, the most recent first, each with its name, its thread and its title, not its text:
+
+```
+Folder: /home/you/project/.jalon/handoffs
+About: internal/parser/parser.go, as a path from the root /home/you/project
+2026-10-14/1010-k2pq7z1m-lexer-errors.md, thread k2pq7z1m: "Lexer error positions", not modified since
+2026-10-09/1358-r4sefxw4-advisor.md, thread r4sefxw4: "Advisor thresholds", modified since
+Modified since: the file's modification time is later than the handoff's. A checkout or a rebase sets it too, so a file said modified may hold the same content.
+```
+
+The path is matched from the project root, the way the [context report](impact-report.md#memory-across-threads) matches the files a conversation touched against those a handoff cites: an absolute and a relative form of one path meet, a relative path is read from the root as handoffs write them, and the same file name in two directories is two files. Words are matched against a handoff's name and title, as `jalon handoffs <words>` matches them. "Modified since" compares the file's modification time with the handoff file's own, the time it was last written; Jalon runs no git command, so a checkout or a rebase that rewrites the file can show it as modified with the same content. A file that no longer exists is said to be gone.

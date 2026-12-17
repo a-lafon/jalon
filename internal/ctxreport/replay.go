@@ -85,7 +85,7 @@ func ReplayBetween(convs []transcript.Conversation, roots []string, folders map[
 			}
 			c := cited{HandoffFile: h, time: at, thread: m[3], files: map[string]bool{}}
 			for _, p := range handoff.Paths(h.Text) {
-				c.files[relTo(root, p)] = true
+				c.files[RelTo(root, p)] = true
 			}
 			handoffs[root] = append(handoffs[root], c)
 		}
@@ -100,7 +100,7 @@ func ReplayBetween(convs []transcript.Conversation, roots []string, folders map[
 				if edits[root] == nil {
 					edits[root] = map[string][]time.Time{}
 				}
-				f := relTo(root, u.Path)
+				f := RelTo(root, u.Path)
 				edits[root][f] = append(edits[root][f], u.Time)
 			}
 		}
@@ -127,7 +127,7 @@ func ReplayBetween(convs []transcript.Conversation, roots []string, folders map[
 		touched := map[string]bool{}
 		for _, u := range c.Files {
 			if !handoff.IsPath(u.Path) { // a handoff is the memory itself, not a file it points to
-				touched[relTo(root, u.Path)] = true
+				touched[RelTo(root, u.Path)] = true
 			}
 		}
 		own := ownThreads(c, root, handoffs[root])
@@ -185,10 +185,10 @@ func ownThreads(c transcript.Conversation, root string, hs []cited) map[string]b
 		}
 	}
 	if c.Resume != nil {
-		mark(relTo(folder, c.Resume.Path))
+		mark(RelTo(folder, c.Resume.Path))
 	}
 	for _, w := range c.Writes {
-		mark(relTo(folder, w.Path))
+		mark(RelTo(folder, w.Path))
 	}
 	for _, h := range hs {
 		if h.Session != "" && (h.Session == c.SessionID || slices.Contains(c.Sessions, h.Session)) {
@@ -198,10 +198,10 @@ func ownThreads(c transcript.Conversation, root string, hs []cited) map[string]b
 	return own
 }
 
-// relTo is p relative to root, with / separators, when p is under root;
+// RelTo is p relative to root, with / separators, when p is under root;
 // otherwise p cleaned. A path cited as absolute and one cited as relative to
 // the root thus meet.
-func relTo(root, p string) string {
+func RelTo(root, p string) string {
 	p = filepath.Clean(p)
 	if filepath.IsAbs(p) {
 		r, err := filepath.Rel(root, p)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"flag"
 	"fmt"
 	"io"
@@ -10,6 +11,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/a-lafon/jalon/internal/ctxreport"
+	"github.com/a-lafon/jalon/internal/handoff"
 )
 
 // threadPrintLimit is the size of a thread above which jalon handoffs -thread
@@ -22,10 +26,13 @@ const (
 
 // runHandoffs prints a handoff of the project in the working directory, picked
 // from args, or with -thread the thread it ends, with their text, so the
-// /jalon-resume and /jalon-recap commands leave the listing to the binary.
+// /jalon-resume and /jalon-recap commands leave the listing to the binary. With
+// -about it lists, without their text, the handoffs of every thread that cite
+// the path args give or hold their words.
 func runHandoffs(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("handoffs", flag.ContinueOnError)
 	thread := flags.Bool("thread", false, "print the whole thread the handoff ends, back to its first handoff")
+	about := flags.Bool("about", false, "list the handoffs of every thread that cite a path, or whose name or title holds words")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -41,6 +48,9 @@ func runHandoffs(args []string, out io.Writer) error {
 	if len(names) == 0 {
 		fmt.Fprintf(out, "No handoff in %s.\n", folder)
 		return nil
+	}
+	if *about {
+		return printAbout(out, folder, names, flags.Args())
 	}
 	// A path to a handoff of another checkout resolves to nothing here, and the
 	// word match below would fall through to this project's latest one: the
@@ -288,6 +298,87 @@ func printHandoff(out io.Writer, folder, name, note string) error {
 		fmt.Fprintln(out)
 	}
 	return nil
+}
+
+// printAbout prints, most recent first, the name, thread and title of the
+// handoffs of every thread that cite the path args give, matched from the
+// project root as the context report matches them, a relative path read from
+// the root, or whose name or title
+// holds args' words as pickHandoff matches them. For a handoff that cites the
+// path it says whether the file was modified since the handoff was last
+// written, or is gone.
+func printAbout(out io.Writer, folder string, names []string, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("-about needs a path or words")
+	}
+	root := filepath.Dir(filepath.Dir(folder))
+	words := strings.Join(args, " ")
+	// A relative path is read from the root, as handoffs cite them, not from the
+	// working directory.
+	target := ctxreport.RelTo(root, words)
+	file := target
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(root, file)
+	}
+	fi, statErr := os.Stat(file)
+	fmt.Fprintf(out, "Folder: %s\nAbout: %s, as a path from the root %s\n", folder, target, root)
+	found, cited := 0, false
+	lower := strings.ToLower(words)
+	for i := len(names) - 1; i >= 0; i-- {
+		path := filepath.Join(folder, names[i])
+		title := firstHeading(path)
+		cites := citedFiles(root, path)[target]
+		if !cites && !strings.Contains(strings.ToLower(names[i]), lower) && !strings.Contains(strings.ToLower(title), lower) {
+			continue
+		}
+		found++
+		thread := cmp.Or(threadOf(names[i]), "none")
+		note := ""
+		if cites {
+			cited = true
+			// shortcut: modification time, not git history; upgrade if it over-reports in use
+			note = ", " + modifiedSince(fi, statErr, path)
+		}
+		fmt.Fprintf(out, "%s, thread %s: %q%s\n", names[i], thread, title, note)
+	}
+	if found == 0 {
+		fmt.Fprintf(out, "No handoff cites %s or holds %q in its name or title.\n", target, words)
+	}
+	if cited {
+		fmt.Fprintln(out, "Modified since: the file's modification time is later than the handoff's. A checkout or a rebase sets it too, so a file said modified may hold the same content.")
+	}
+	return nil
+}
+
+// modifiedSince says whether the file fi describes was modified after the
+// handoff at path was last written, or is gone when statErr is set.
+func modifiedSince(fi os.FileInfo, statErr error, path string) string {
+	if statErr != nil {
+		return "file gone"
+	}
+	h, err := os.Stat(path)
+	switch {
+	case err != nil:
+		return "not known"
+	case fi.ModTime().After(h.ModTime()):
+		return "modified since"
+	}
+	return "not modified since"
+}
+
+// citedFiles are the files the handoff at path cites, by their path from root
+// as the context report matches them: an absolute and a relative form of one
+// path meet, and one name in two directories is two files.
+func citedFiles(root, path string) map[string]bool {
+	files := map[string]bool{}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return files
+	}
+	for _, p := range handoff.Paths(string(b)) {
+		files[ctxreport.RelTo(root, p)] = true
+	}
+	return files
 }
 
 // kb is size in kilobytes, rounded up, as "86 KB".

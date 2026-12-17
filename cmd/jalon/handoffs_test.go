@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // handoffProject makes a git project whose handoff folder holds files, by their
@@ -230,4 +231,54 @@ func TestHandoffsThreadLoopEnds(t *testing.T) {
 func firstLines(s string, n int) string {
 	lines := strings.SplitN(s, "\n", n+1)
 	return strings.Join(lines[:min(n, len(lines))], "\n")
+}
+
+func TestHandoffsAboutListsTheHandoffsThatCiteAPath(t *testing.T) {
+	folder := handoffProject(t, nil)
+	root := filepath.Dir(filepath.Dir(folder))
+	write := func(rel, text string, at time.Time) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t0 := time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)
+	// The file was modified after the first handoff and before the second; the
+	// same name in another directory is another file; README.md is gone.
+	write("internal/a/x.go", "package a\n", t0.Add(24*time.Hour))
+	write("internal/b/x.go", "package b\n", t0)
+	write(".jalon/handoffs/2026-10-10/0900-aaaaaaaa-one.md", "Session: s1\n\n# First\nSee internal/a/x.go and README.md.\n", t0)
+	write(".jalon/handoffs/2026-10-11/0900-bbbbbbbb-two.md", "Session: s2\n\n# Second\nEdited "+filepath.Join(root, "internal", "a", "x.go")+".\n", t0.Add(48*time.Hour))
+	write(".jalon/handoffs/2026-10-12/0900-cccccccc-three.md", "Session: s3\n\n# Third\nOnly internal/b/x.go.\n", t0)
+
+	want := "2026-10-11/0900-bbbbbbbb-two.md, thread bbbbbbbb: \"Second\", not modified since\n" +
+		"2026-10-10/0900-aaaaaaaa-one.md, thread aaaaaaaa: \"First\", modified since\n" +
+		"Modified since:"
+	for _, arg := range []string{"internal/a/x.go", filepath.Join(root, "internal", "a", "x.go")} {
+		out := handoffsOut(t, "-about", arg)
+		if !strings.Contains(out, "About: internal/a/x.go, as a path from the root") || !strings.Contains(out, want) {
+			t.Errorf("-about %s, want %q in:\n%s", arg, want, out)
+		}
+		if strings.Contains(out, "three") || strings.Contains(out, "See ") {
+			t.Errorf("-about %s printed another file's handoff or a handoff's text:\n%s", arg, out)
+		}
+	}
+	if out := handoffsOut(t, "-about", "README.md"); !strings.Contains(out, "0900-aaaaaaaa-one.md, thread aaaaaaaa: \"First\", file gone\n") {
+		t.Errorf("README.md is not said gone:\n%s", out)
+	}
+	// Words match a name or a title, as they pick a handoff, with no file to date.
+	out := handoffsOut(t, "-about", "third")
+	if !strings.Contains(out, "2026-10-12/0900-cccccccc-three.md, thread cccccccc: \"Third\"\n") || strings.Contains(out, "Modified since:") {
+		t.Errorf("-about third:\n%s", out)
+	}
+	if out := handoffsOut(t, "-about", "nothing/here.go"); !strings.Contains(out, "No handoff cites nothing/here.go") {
+		t.Errorf("no match:\n%s", out)
+	}
 }
