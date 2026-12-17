@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"flag"
 	"fmt"
 	"io"
@@ -10,6 +11,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/a-lafon/jalon/internal/ctxreport"
+	"github.com/a-lafon/jalon/internal/handoff"
 )
 
 // threadPrintLimit is the size of a thread above which jalon handoffs -thread
@@ -22,10 +26,13 @@ const (
 
 // runHandoffs prints a handoff of the project in the working directory, picked
 // from args, or with -thread the thread it ends, with their text, so the
-// /jalon-resume and /jalon-recap commands leave the listing to the binary.
+// /jalon-resume and /jalon-recap commands leave the listing to the binary. With
+// -about it lists, without their text, the handoffs of every thread that cite
+// the path args give or hold their words.
 func runHandoffs(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("handoffs", flag.ContinueOnError)
 	thread := flags.Bool("thread", false, "print the whole thread the handoff ends, back to its first handoff")
+	about := flags.Bool("about", false, "list the handoffs of every thread that cite a path, or whose name or title holds words")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -41,6 +48,9 @@ func runHandoffs(args []string, out io.Writer) error {
 	if len(names) == 0 {
 		fmt.Fprintf(out, "No handoff in %s.\n", folder)
 		return nil
+	}
+	if *about {
+		return printAbout(out, folder, names, flags.Args())
 	}
 	// A path to a handoff of another checkout resolves to nothing here, and the
 	// word match below would fall through to this project's latest one: the
@@ -71,6 +81,14 @@ func runHandoffs(args []string, out io.Writer) error {
 	fmt.Fprintf(out, "Folder: %s\nHandoff: %s\nBefore it: %s\n", folder, picked, before)
 	if left != "" {
 		fmt.Fprintln(out, left)
+	}
+	// Named, not printed: the resume names them and opens one only when asked.
+	for _, r := range relatedOf(filepath.Join(folder, picked)) {
+		if r = relHandoff(folder, r); slices.Contains(names, r) {
+			fmt.Fprintf(out, "Related: %s, %q\n", r, firstHeading(filepath.Join(folder, r)))
+		} else {
+			fmt.Fprintf(out, "Related: %s, which %s names and which is not in the folder.\n", r, picked)
+		}
 	}
 	if err := printHandoff(out, folder, picked, ""); err != nil {
 		return err
@@ -207,6 +225,19 @@ func followsOf(path string) string {
 	return f
 }
 
+// relatedOf is what the Related: lines among the handoff's first headLines
+// lines name: handoffs of other threads its session's model chose to relate.
+func relatedOf(path string) []string {
+	var out []string
+	headLine(path, func(line string) (string, bool) {
+		if v, ok := strings.CutPrefix(line, "Related:"); ok && strings.TrimSpace(v) != "" {
+			out = append(out, strings.TrimSpace(v))
+		}
+		return "", false
+	})
+	return out
+}
+
 // headLine is the value match finds in the first of the file's first headLines
 // lines it accepts.
 func headLine(path string, match func(string) (string, bool)) (string, bool) {
@@ -288,6 +319,199 @@ func printHandoff(out io.Writer, folder, name, note string) error {
 		fmt.Fprintln(out)
 	}
 	return nil
+}
+
+// printAbout prints, most recent first, the name, thread and title of the
+// handoffs of every thread that cite the path args give, matched from the
+// project root as the context report matches them, a relative path read from
+// the root, or whose name or title
+// holds args' words as pickHandoff matches them. For a handoff that cites the
+// path it says whether the file was modified since the handoff was last
+// written, or is gone.
+func printAbout(out io.Writer, folder string, names []string, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("-about needs a path or words")
+	}
+	root := filepath.Dir(filepath.Dir(folder))
+	words := strings.Join(args, " ")
+	// A relative path is read from the root, as handoffs cite them, not from the
+	// working directory.
+	target := ctxreport.RelTo(root, words)
+	file := target
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(root, file)
+	}
+	fi, statErr := os.Stat(file)
+	fmt.Fprintf(out, "Folder: %s\nAbout: %s, as a path from the root %s\n", folder, target, root)
+	found, cited := 0, false
+	lower := strings.ToLower(words)
+	for i := len(names) - 1; i >= 0; i-- {
+		path := filepath.Join(folder, names[i])
+		title := firstHeading(path)
+		cites := citedFiles(root, path)[target]
+		if !cites && !strings.Contains(strings.ToLower(names[i]), lower) && !strings.Contains(strings.ToLower(title), lower) {
+			continue
+		}
+		found++
+		thread := cmp.Or(threadOf(names[i]), "none")
+		note := ""
+		if cites {
+			cited = true
+			// shortcut: modification time, not git history; upgrade if it over-reports in use
+			note = ", " + modifiedSince(fi, statErr, path)
+		}
+		fmt.Fprintf(out, "%s, thread %s: %q%s\n", names[i], thread, title, note)
+	}
+	if found == 0 {
+		fmt.Fprintf(out, "No handoff cites %s or holds %q in its name or title.\n", target, words)
+	}
+	if cited {
+		fmt.Fprintln(out, "Modified since: the file's modification time is later than the handoff's. A checkout or a rebase sets it too, so a file said modified may hold the same content.")
+	}
+	return nil
+}
+
+// modifiedSince says whether the file fi describes was modified after the
+// handoff at path was last written, or is gone when statErr is set.
+func modifiedSince(fi os.FileInfo, statErr error, path string) string {
+	if statErr != nil {
+		return "file gone"
+	}
+	h, err := os.Stat(path)
+	switch {
+	case err != nil:
+		return "not known"
+	case fi.ModTime().After(h.ModTime()):
+		return "modified since"
+	}
+	return "not modified since"
+}
+
+// citedFiles are the files the handoff at path cites, by their path from root
+// as the context report matches them: an absolute and a relative form of one
+// path meet, and one name in two directories is two files.
+func citedFiles(root, path string) map[string]bool {
+	files := map[string]bool{}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return files
+	}
+	for _, p := range handoff.Paths(string(b)) {
+		files[ctxreport.RelTo(root, p)] = true
+	}
+	return files
+}
+
+// maxRelated is how many handoffs of other threads an advice offers at most.
+const maxRelated = 3
+
+// candidate is a handoff of another thread that an advice offers to relate.
+type candidate struct {
+	name, title string
+	score       float64
+}
+
+// relatedCandidates are at most maxRelated handoffs of other threads of the
+// project at root that cite files the session worked on, by their paths files,
+// the highest score first. A file counts for one over the number of threads
+// whose handoffs cite it, so a file every session reads weighs little; a
+// handoff's score is the sum over the files it shares with the session, and a
+// thread gives only its best handoff, the latest on a tie. The session's own
+// thread is never one: thread, the threads of parent and the handoffs it
+// follows, and those of the handoffs whose Session: line names session.
+func relatedCandidates(root string, files []string, thread, parent, session string) []candidate {
+	worked := map[string]bool{}
+	for _, f := range files {
+		if !handoff.IsPath(f) { // a handoff is the memory itself, not a file it points to
+			worked[ctxreport.RelTo(root, f)] = true
+		}
+	}
+	if len(worked) == 0 {
+		return nil
+	}
+	folder := filepath.Join(root, ".jalon", "handoffs")
+	names, err := listHandoffs(folder)
+	if err != nil {
+		return nil
+	}
+	type cites struct {
+		name, thread string
+		files        []string
+	}
+	var hs []cites
+	citing := map[string]map[string]bool{} // the threads that cite each file
+	follows := map[string]string{}
+	var sessions []string
+	for _, n := range names {
+		b, err := os.ReadFile(filepath.Join(folder, n))
+		if err != nil {
+			continue
+		}
+		text := string(b)
+		h := cites{name: n, thread: cmp.Or(threadOf(n), n)}
+		for _, p := range handoff.Paths(text) {
+			f := ctxreport.RelTo(root, p)
+			if citing[f] == nil {
+				citing[f] = map[string]bool{}
+			}
+			citing[f][h.thread] = true
+			h.files = append(h.files, f)
+		}
+		hs = append(hs, h)
+		follows[n] = relHandoff(folder, headOf(text, "Follows:"))
+		if session != "" && headOf(text, "Session:") == session {
+			sessions = append(sessions, n)
+		}
+	}
+	own := map[string]bool{thread: true}
+	seen := map[string]bool{}
+	for _, n := range append(sessions, parent) {
+		for ; n != "" && !seen[n]; n = follows[n] {
+			seen[n], own[cmp.Or(threadOf(n), n)] = true, true
+		}
+	}
+	best := map[string]candidate{}
+	for _, h := range hs {
+		if own[h.thread] {
+			continue
+		}
+		slices.Sort(h.files)
+		score := 0.0
+		for i, f := range h.files {
+			if worked[f] && (i == 0 || h.files[i-1] != f) {
+				score += 1 / float64(len(citing[f]))
+			}
+		}
+		if score > 0 && score >= best[h.thread].score {
+			best[h.thread] = candidate{name: h.name, score: score}
+		}
+	}
+	var out []candidate
+	for _, c := range best {
+		out = append(out, c)
+	}
+	slices.SortFunc(out, func(a, b candidate) int {
+		return cmp.Or(cmp.Compare(b.score, a.score), strings.Compare(b.name, a.name))
+	})
+	out = out[:min(len(out), maxRelated)]
+	for i := range out {
+		out[i].title = firstHeading(filepath.Join(folder, out[i].name))
+	}
+	return out
+}
+
+// headOf is the value after prefix on the first of text's first headLines
+// lines that starts with it, "" when none does.
+func headOf(text, prefix string) string {
+	for i, line := range strings.SplitN(text, "\n", headLines+1) {
+		if i == headLines {
+			break
+		}
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), prefix); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 // kb is size in kilobytes, rounded up, as "86 KB".

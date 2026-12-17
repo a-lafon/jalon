@@ -22,9 +22,10 @@ Usage:
   jalon context-report [-since 7d] [-transcripts dir] [-split t1,t2]
                        [-stop-hook=false] [-summary] [-config path]
       compare reset advice with the resets you did
-  jalon handoffs [-thread] [path or words]
+  jalon handoffs [-thread | -about] [path or words]
       print this project's latest handoff, or the one named, or with -thread
-      its whole thread back to the first handoff
+      its whole thread back to the first handoff; with -about, list the
+      handoffs of every thread that cite the path or hold the words
   jalon statusline [-client name] [-config path]
       print the context size for a status line (reads its JSON on stdin)
   jalon idle-compact [-client name] [-config path]

@@ -289,7 +289,7 @@ func runPromptHook(ctx context.Context, args []string, stdin io.Reader, out io.W
 				return nil
 			}
 		}
-		body, ok := recordAdvice(dir, adapter, prompt, st, tail.CacheTTL, advice.Outputs, now, false)
+		body, ok := recordAdvice(dir, adapter, prompt, st, tail.CacheTTL, advice, now, false)
 		if !ok {
 			return nil
 		}
@@ -435,7 +435,7 @@ func runStopHook(ctx context.Context, args []string, stdin io.Reader, out io.Wri
 			_ = advisor.MarkAdvised(dir, ev.Session, st.Size, now, ev.ID, adviceVersion())
 			return nil
 		}
-		body, ok := recordAdvice(dir, adapter, ev.Prompt, st, tail.CacheTTL, advice.Outputs, now, false)
+		body, ok := recordAdvice(dir, adapter, ev.Prompt, st, tail.CacheTTL, advice, now, false)
 		if !ok {
 			return nil
 		}
@@ -496,7 +496,7 @@ func askHandoff(dir string, adapter client.Adapter, p client.Prompt, tail client
 	// The advice path's own read: this is an advice, it spends the budget and
 	// arms the reminder, and the compact line it also asks for is what the
 	// largest tool results make precise.
-	body, ok := recordAdvice(dir, adapter, p, st, tail.CacheTTL, adapter.ReadTail(p, "", true, true, "").Outputs, now, written != "")
+	body, ok := recordAdvice(dir, adapter, p, st, tail.CacheTTL, adapter.ReadTail(p, "", true, true, ""), now, written != "")
 	if !ok {
 		return nil
 	}
@@ -532,7 +532,7 @@ func askAdvise(dir string, adapter client.Adapter, p client.Prompt, tail client.
 	st, _ := advisor.Load(dir, p.Session)
 	// The advice path's own read, as a threshold advice makes: the body it
 	// sends is the same one, the largest tool results included.
-	body, ok := recordAdvice(dir, adapter, p, st, tail.CacheTTL, adapter.ReadTail(p, "", true, true, "").Outputs, now, false)
+	body, ok := recordAdvice(dir, adapter, p, st, tail.CacheTTL, adapter.ReadTail(p, "", true, true, ""), now, false)
 	if !ok {
 		return nil
 	}
@@ -612,9 +612,10 @@ func measure(dir string, adapter client.Adapter, p client.Prompt, tail client.Ta
 // shown: it names the next handoff, creates its folder, and records the advice
 // at the prompt of p, so the next prompt does not repeat it. With keep, it
 // keeps the state's proposed name, parent and thread instead. It returns the
-// instruction body, filled in, with the cache lifetime ttl when it is not 0
-// and the largest tool results outputs names when there are any.
-func recordAdvice(dir string, adapter client.Adapter, p client.Prompt, st advisor.Session, ttl time.Duration, outputs []transcript.Output, now time.Time, keep bool) (string, bool) {
+// instruction body, filled in, with the cache lifetime ttl when it is not 0,
+// the largest tool results the advice path's read found when there are any,
+// and the handoffs of other threads that cite the files it found.
+func recordAdvice(dir string, adapter client.Adapter, p client.Prompt, st advisor.Session, ttl time.Duration, advice client.Tail, now time.Time, keep bool) (string, bool) {
 	handoffDir := handoffFolder(p.Dir)
 	parent, thread, name := st.Parent, st.Thread, st.Proposed
 	if !keep {
@@ -642,7 +643,11 @@ func recordAdvice(dir string, adapter client.Adapter, p client.Prompt, st adviso
 		_ = advisor.MarkAdvised(dir, p.Session, st.Size, now, p.ID, adviceVersion())
 	}
 	_ = advisor.SetHandoff(dir, p.Session, parent, thread, name)
-	return fillBody(adapter, handoffDir, name, handoffHeader(parent, p.Session), ttl, outputs), true
+	header := handoffHeader(parent, p.Session)
+	if p.Dir != "" {
+		header += relatedLine(relatedCandidates(projectRoot(p.Dir), advice.Files, thread, parent, p.Session))
+	}
+	return fillBody(adapter, handoffDir, name, header, ttl, advice.Outputs), true
 }
 
 // handoffFolder is the handoff folder of the project in dir, relative when the
@@ -653,6 +658,29 @@ func handoffFolder(dir string) string {
 	}
 	return filepath.Join(projectRoot(dir), ".jalon", "handoffs")
 }
+
+// relatedText follows the handoff's first lines when other threads have
+// handoffs that cite files the session worked on: the model, which knows the
+// work, picks the ones that matter from their names and titles. {list} names
+// them, the best first.
+const relatedText = ` Handoffs of other threads cite files this session worked on: {list}. Under its first lines, add one line "Related: <name>" for each of them whose work bears on the next steps, or none; judge from these names and titles, without opening them.`
+
+// relatedLine is relatedText for the candidates, "" when there are none: the
+// advice is then unchanged.
+func relatedLine(cs []candidate) string {
+	if len(cs) == 0 {
+		return ""
+	}
+	list := make([]string, len(cs))
+	for i, c := range cs {
+		title := []rune(c.title)
+		list[i] = c.name + ` "` + string(title[:min(len(title), titleRunes)]) + `"`
+	}
+	return strings.ReplaceAll(relatedText, "{list}", strings.Join(list, ", "))
+}
+
+// titleRunes bounds the title of a handoff given in the instruction.
+const titleRunes = 80
 
 // handoffHeader is what the instruction asks the handoff's first lines to be.
 func handoffHeader(parent, session string) string {

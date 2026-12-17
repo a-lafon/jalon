@@ -71,6 +71,10 @@ type Tail struct {
 	// when it is about to advise, and that read gives up collecting rather
 	// than overrun its budget, so an empty list means nothing more than that.
 	Outputs []transcript.Output
+	// Files are the paths the file tools of the main conversation named in the
+	// same part of it as Outputs, read by the same read and within the same
+	// budget: the files the session worked on lately, not all of them.
+	Files []string
 }
 
 // Stop is a stop event: the model ended its turn.

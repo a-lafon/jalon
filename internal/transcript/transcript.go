@@ -521,7 +521,7 @@ func (r *Reader) add(conv *Conversation, pending **Turn, lastMessageID *string, 
 		}
 		conv.Blocks = append(conv.Blocks, block)
 		conv.Writes = append(conv.Writes, handoffWrites(m.Content, ts)...)
-		conv.Files = append(conv.Files, fileUses(m.Content, ts)...)
+		conv.Files = append(conv.Files, FileUses(m.Content, ts)...)
 		// A synthetic message, such as "Prompt is too long", answers no advice.
 		if m.Usage == nil || m.Usage.Input+m.Usage.CacheRead+m.Usage.CacheCreate > 0 {
 			noteReply(conv, m.Content)
@@ -792,9 +792,9 @@ func handoffWrites(raw json.RawMessage, at time.Time) []Write {
 // fileTools are the tools whose calls name a file, and whether they change it.
 var fileTools = map[string]bool{"Read": false, "Edit": true, "MultiEdit": true, "Write": true, "NotebookEdit": true}
 
-// fileUses are the calls of a file tool in the content of an assistant message,
+// FileUses are the calls of a file tool in the content of an assistant message,
 // with the whole path: ToolCalls cuts its target short.
-func fileUses(raw json.RawMessage, at time.Time) []FileUse {
+func FileUses(raw json.RawMessage, at time.Time) []FileUse {
 	if !bytes.Contains(raw, []byte(`"tool_use"`)) {
 		return nil
 	}

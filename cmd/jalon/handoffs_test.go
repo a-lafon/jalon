@@ -3,8 +3,10 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // handoffProject makes a git project whose handoff folder holds files, by their
@@ -230,4 +232,118 @@ func TestHandoffsThreadLoopEnds(t *testing.T) {
 func firstLines(s string, n int) string {
 	lines := strings.SplitN(s, "\n", n+1)
 	return strings.Join(lines[:min(n, len(lines))], "\n")
+}
+
+func TestHandoffsAboutListsTheHandoffsThatCiteAPath(t *testing.T) {
+	folder := handoffProject(t, nil)
+	root := filepath.Dir(filepath.Dir(folder))
+	write := func(rel, text string, at time.Time) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t0 := time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)
+	// The file was modified after the first handoff and before the second; the
+	// same name in another directory is another file; README.md is gone.
+	write("internal/a/x.go", "package a\n", t0.Add(24*time.Hour))
+	write("internal/b/x.go", "package b\n", t0)
+	write(".jalon/handoffs/2026-10-10/0900-aaaaaaaa-one.md", "Session: s1\n\n# First\nSee internal/a/x.go and README.md.\n", t0)
+	write(".jalon/handoffs/2026-10-11/0900-bbbbbbbb-two.md", "Session: s2\n\n# Second\nEdited "+filepath.Join(root, "internal", "a", "x.go")+".\n", t0.Add(48*time.Hour))
+	write(".jalon/handoffs/2026-10-12/0900-cccccccc-three.md", "Session: s3\n\n# Third\nOnly internal/b/x.go.\n", t0)
+
+	want := "2026-10-11/0900-bbbbbbbb-two.md, thread bbbbbbbb: \"Second\", not modified since\n" +
+		"2026-10-10/0900-aaaaaaaa-one.md, thread aaaaaaaa: \"First\", modified since\n" +
+		"Modified since:"
+	for _, arg := range []string{"internal/a/x.go", filepath.Join(root, "internal", "a", "x.go")} {
+		out := handoffsOut(t, "-about", arg)
+		if !strings.Contains(out, "About: internal/a/x.go, as a path from the root") || !strings.Contains(out, want) {
+			t.Errorf("-about %s, want %q in:\n%s", arg, want, out)
+		}
+		if strings.Contains(out, "three") || strings.Contains(out, "See ") {
+			t.Errorf("-about %s printed another file's handoff or a handoff's text:\n%s", arg, out)
+		}
+	}
+	if out := handoffsOut(t, "-about", "README.md"); !strings.Contains(out, "0900-aaaaaaaa-one.md, thread aaaaaaaa: \"First\", file gone\n") {
+		t.Errorf("README.md is not said gone:\n%s", out)
+	}
+	// Words match a name or a title, as they pick a handoff, with no file to date.
+	out := handoffsOut(t, "-about", "third")
+	if !strings.Contains(out, "2026-10-12/0900-cccccccc-three.md, thread cccccccc: \"Third\"\n") || strings.Contains(out, "Modified since:") {
+		t.Errorf("-about third:\n%s", out)
+	}
+	if out := handoffsOut(t, "-about", "nothing/here.go"); !strings.Contains(out, "No handoff cites nothing/here.go") {
+		t.Errorf("no match:\n%s", out)
+	}
+}
+
+func TestRelatedCandidatesWeighAFileByTheThreadsThatCiteIt(t *testing.T) {
+	folder := handoffProject(t, map[string]string{
+		// README.md is cited by the four other threads, notes/plan.md by one.
+		"2026-10-01/0900-aaaaaaaa-one.md":   "Session: s1\n\n# One\nREADME.md\n",
+		"2026-10-02/0900-bbbbbbbb-two.md":   "Session: s2\n\n# Two\nREADME.md and notes/plan.md\n",
+		"2026-10-03/0900-cccccccc-three.md": "Session: s3\n\n# Three\nREADME.md, cmd/x.go\n",
+		"2026-10-04/0900-dddddddd-four.md":  "Session: s4\n\n# Four\nREADME.md\n",
+		// A later handoff of thread cccccccc that cites less: the thread gives its best.
+		"2026-10-05/0900-cccccccc-five.md": "Follows: 2026-10-03/0900-cccccccc-three.md\nSession: s5\n\n# Five\nREADME.md\n",
+		// The session's own thread, by its ID, by the handoff it follows, by its
+		// Session: line and what that one follows: each cites cmd/x.go and would
+		// come first.
+		"2026-10-06/0900-eeeeeeee-own.md":    "Session: s6\n\n# Own\ncmd/x.go\n",
+		"2026-10-07/0900-ffffffff-parent.md": "Session: s7\n\n# Parent\ncmd/x.go\n",
+		"2026-10-08/0900-gggggggg-root.md":   "Session: s8\n\n# Root\ncmd/x.go\n",
+		"2026-10-09/0900-hhhhhhhh-mine.md":   "Follows: 2026-10-08/0900-gggggggg-root.md\nSession: now\n\n# Mine\ncmd/x.go\n",
+	})
+	root := filepath.Dir(filepath.Dir(folder))
+	files := []string{filepath.Join(root, "README.md"), "notes/plan.md", filepath.Join(root, "cmd", "x.go")}
+	got := relatedCandidates(root, files, "eeeeeeee", "2026-10-07/0900-ffffffff-parent.md", "now")
+	var names []string
+	for _, c := range got {
+		names = append(names, c.name+" "+c.title)
+	}
+	// two shares notes/plan.md, which only its thread cites (1 + 1/4); three
+	// shares cmd/x.go, which five threads cite (1/5 + 1/4); one and four share
+	// only README.md (1/4): four, the latest, comes first, and the bound of
+	// three leaves one out.
+	want := []string{
+		"2026-10-02/0900-bbbbbbbb-two.md Two",
+		"2026-10-03/0900-cccccccc-three.md Three",
+		"2026-10-04/0900-dddddddd-four.md Four",
+	}
+	if !slices.Equal(names, want) {
+		t.Errorf("candidates = %q, want %q", names, want)
+	}
+	if got := relatedCandidates(root, []string{"go.mod"}, "eeeeeeee", "", "now"); len(got) != 0 {
+		t.Errorf("candidates for a file no handoff cites = %+v", got)
+	}
+}
+
+func TestHandoffsNamesTheRelatedHandoffsWithoutTheirText(t *testing.T) {
+	handoffProject(t, map[string]string{
+		"2026-10-09/0900-aaaaaaaa-lexer.md":  "Session: s1\n\n# Lexer error positions\nlexer text\n",
+		"2026-10-12/0800-eeeeeeee-picked.md": "Session: s6\nRelated: 2026-10-09/0900-aaaaaaaa-lexer.md\nRelated: 2026-10-01/0100-dddddddd-gone.md\n\n# Latest\nlatest\n",
+	})
+	out := handoffsOut(t)
+	for _, want := range []string{
+		"Related: 2026-10-09/0900-aaaaaaaa-lexer.md, \"Lexer error positions\"\n",
+		"Related: 2026-10-01/0100-dddddddd-gone.md, which 2026-10-12/0800-eeeeeeee-picked.md names and which is not in the folder.\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "lexer text") {
+		t.Errorf("printed a related handoff's text:\n%s", out)
+	}
+	// -thread follows Follows: lines only.
+	if out := handoffsOut(t, "-thread"); strings.Contains(out, "lexer text") || !strings.Contains(out, "Thread: 1 handoff") {
+		t.Errorf("-thread followed a Related: line:\n%s", out)
+	}
 }
