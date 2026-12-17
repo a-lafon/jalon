@@ -75,6 +75,7 @@ func readTail(path, promptID string, typed, collect bool, since string) client.T
 		return client.Tail{}
 	}
 	deadline := time.Now().Add(collectBudget)
+	expired := func() bool { return time.Now().After(deadline) }
 	for window := int64(tailStart); ; window *= 8 {
 		window = min(window, tailMax)
 		start := max(fi.Size()-window, 0)
@@ -90,7 +91,7 @@ func readTail(path, promptID string, typed, collect bool, since string) client.T
 				buf = nil
 			}
 		}
-		tail, sized := scanTail(buf, promptID, typed, collect, since, deadline)
+		tail, sized := scanTail(buf, promptID, typed, collect, since, expired)
 		if sized && (!typed || tail.Typed) || start == 0 || window >= tailMax {
 			return tail
 		}
@@ -140,8 +141,9 @@ var (
 // scanTail scans the lines of buf from the end, until the size, the compaction
 // and, with typed, a typed prompt are found. sized is true when an entry
 // decided the size, even to say there is none. With collect it also collects the
-// largest tool results, until deadline passes.
-func scanTail(buf []byte, promptID string, typed, collect bool, since string, deadline time.Time) (tail client.Tail, sized bool) {
+// largest tool results, until expired says its time is up: asked once a line,
+// so a test can count lines instead of waiting on a clock.
+func scanTail(buf []byte, promptID string, typed, collect bool, since string, expired func() bool) (tail client.Tail, sized bool) {
 	// The section is looked for back to the turn's own prompt: the model gives
 	// it before the handoff file, so it is not always the turn's last message.
 	section := typed && promptID != ""
@@ -157,7 +159,7 @@ func scanTail(buf []byte, promptID string, typed, collect bool, since string, de
 		start := bytes.LastIndexByte(buf[:end], '\n') + 1
 		line := buf[start:end]
 		end = start - 1
-		if collect && time.Now().After(deadline) {
+		if collect && expired() {
 			collect = false
 		}
 		// Cheap filter before parsing: most lines are none of these.
