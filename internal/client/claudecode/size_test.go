@@ -459,7 +459,7 @@ func TestScanTailGivesUpCollectingPastItsDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	buf := append(raw, []byte(sizeLine(212_000, false)+"\n")...)
-	tail, sized := scanTail(buf, "", true, true, "", time.Now().Add(-time.Second))
+	tail, sized := scanTail(buf, "", true, true, "", func() bool { return true })
 	if !sized || tail.Size != 212_000 || !tail.Typed {
 		t.Errorf("tail = %+v, sized = %v; want the size and the typed prompt read", tail, sized)
 	}
@@ -557,7 +557,10 @@ func TestScanTailLeavesWhatItKeptUnnamedPastItsDeadline(t *testing.T) {
 	// The buffer is scanned with a budget that covers its last entries and
 	// nothing like the 1800 results between them and the call.
 	buf := []byte(strings.Join(lines, "\n") + "\n")
-	got, sized := scanTail(buf, "", true, true, "", time.Now().Add(time.Millisecond))
+	// Counted in lines, not in time: a clock made this test fail on a loaded
+	// machine, where a millisecond passed before the large result was read.
+	scanned := 0
+	got, sized := scanTail(buf, "", true, true, "", func() bool { scanned++; return scanned > 10 })
 	if !sized || len(got.Outputs) == 0 || got.Outputs[0].ID != "t1" {
 		t.Fatalf("tail = %+v, sized = %v; want the large result kept", got, sized)
 	}
