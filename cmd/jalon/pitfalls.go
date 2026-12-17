@@ -34,9 +34,10 @@ func wordShare(a, b map[string]bool) float64 {
 	return 0
 }
 
-// printRepeatedPitfalls prints the pitfalls repeated across the handoffs of
-// chain, first to last, each once in its latest wording with the number of
-// handoffs that carry it, and nothing when there is none. It reads every
+// printRepeatedPitfalls prints the pitfalls of the last handoff of chain that
+// are repeated across its handoffs, first to last, each once in its latest
+// wording with the number of handoffs that carry it, and nothing when there is
+// none. It reads every
 // handoff of chain, the ones -thread leaves out too.
 func printRepeatedPitfalls(out io.Writer, folder string, chain []string) error {
 	items := make([][]string, len(chain))
@@ -63,11 +64,13 @@ type repeatedPitfall struct {
 	count int
 }
 
-// repeatedPitfalls walks the handoffs' pitfalls from the latest back: each one
-// not yet claimed takes, in every earlier handoff, the unclaimed pitfall most
-// like it, then compares with that one's wording, so a pitfall reworded a
-// little at each handoff is still followed. Claiming keeps two pitfalls of one
-// handoff from being merged.
+// repeatedPitfalls follows each pitfall of the latest handoff back: it takes,
+// in every earlier handoff, the unclaimed pitfall most like it, then compares
+// with that one's wording, so a pitfall reworded a little at each handoff is
+// still followed. Claiming keeps two pitfalls of one handoff from being merged.
+// A pitfall the latest handoff no longer carries is not listed, however long it
+// was inherited: it was dropped as done, moot or wrong, as handoffs withdraw
+// the pitfalls that stopped being true.
 func repeatedPitfalls(handoffs [][]string) []repeatedPitfall {
 	words := make([][]map[string]bool, len(handoffs))
 	claimed := make([][]bool, len(handoffs))
@@ -78,29 +81,27 @@ func repeatedPitfalls(handoffs [][]string) []repeatedPitfall {
 		}
 	}
 	var repeated []repeatedPitfall
-	for i := len(handoffs) - 1; i >= 0; i-- {
-		for j, text := range handoffs[i] {
-			if claimed[i][j] {
-				continue
-			}
-			claimed[i][j] = true
-			cur, count := words[i][j], 1
-			for k := i - 1; k >= 0; k-- {
-				best, bestShare := -1, samePitfall
-				for l, w := range words[k] {
-					if s := wordShare(cur, w); !claimed[k][l] && s >= bestShare {
-						best, bestShare = l, s
-					}
-				}
-				if best >= 0 {
-					claimed[k][best] = true
-					cur = words[k][best]
-					count++
+	if len(handoffs) == 0 {
+		return nil
+	}
+	last := len(handoffs) - 1
+	for j, text := range handoffs[last] {
+		cur, count := words[last][j], 1
+		for k := last - 1; k >= 0; k-- {
+			best, bestShare := -1, samePitfall
+			for l, w := range words[k] {
+				if s := wordShare(cur, w); !claimed[k][l] && s >= bestShare {
+					best, bestShare = l, s
 				}
 			}
-			if count >= pitfallRepeats {
-				repeated = append(repeated, repeatedPitfall{text, count})
+			if best >= 0 {
+				claimed[k][best] = true
+				cur = words[k][best]
+				count++
 			}
+		}
+		if count >= pitfallRepeats {
+			repeated = append(repeated, repeatedPitfall{text, count})
 		}
 	}
 	return repeated

@@ -90,3 +90,15 @@ func TestHandoffsThreadCountsPitfallsOfSkippedHandoffs(t *testing.T) {
 		t.Errorf("got:\n%s", out[strings.LastIndex(out, "# step"):])
 	}
 }
+
+// A pitfall the latest handoff dropped is no candidate: it was withdrawn.
+func TestRepeatedPitfallsLeavesOutWhatTheLatestHandoffDropped(t *testing.T) {
+	kept, dropped := "The build cache must be cleared after a rename.", "A signal cannot reach a background server here."
+	got := repeatedPitfalls([][]string{{kept, dropped}, {dropped, kept}, {kept, dropped}, {kept}})
+	if len(got) != 1 || got[0].text != kept || got[0].count != 4 {
+		t.Errorf("repeated = %+v, want the kept pitfall alone, in 4 handoffs", got)
+	}
+	if got := repeatedPitfalls(nil); got != nil {
+		t.Errorf("no handoff gave %+v", got)
+	}
+}
