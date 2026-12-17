@@ -128,24 +128,9 @@ func runInit(args []string, out io.Writer) error {
 	if keepMod {
 		display = client.Mod
 	}
-	var next []byte
-	var actions []string
-	var exe string
-	if *uninstall {
-		next, actions, err = installer.Uninstall(current)
-	} else {
-		if exe, err = installableExecutable(); err != nil {
-			return err
-		}
-		next, actions, err = installer.Install(current, exe, display)
-	}
-	if err != nil {
-		return fmt.Errorf("%s: %w; nothing written", path, err)
-	}
-
 	// The config file, the one the hook reads, is checked before anything is
 	// written, so an invalid threshold writes neither file. -uninstall leaves it
-	// alone.
+	// alone. It also tells whether the subagent hook is installed.
 	configPath := config.DefaultPath()
 	var cfgCurrent, cfgNext []byte
 	var cfgMode fs.FileMode
@@ -163,6 +148,21 @@ func runInit(args []string, out io.Writer) error {
 		if cfg, err = config.Parse(configPath, cfgNext); err != nil {
 			return fmt.Errorf("%w; nothing written", err)
 		}
+	}
+
+	var next []byte
+	var actions []string
+	var exe string
+	if *uninstall {
+		next, actions, err = installer.Uninstall(current)
+	} else {
+		if exe, err = installableExecutable(); err != nil {
+			return err
+		}
+		next, actions, err = installer.Install(current, exe, display, cfg.Context.Enabled && cfg.Context.SubagentAdvice)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w; nothing written", path, err)
 	}
 
 	for _, a := range actions {

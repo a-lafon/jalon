@@ -18,6 +18,9 @@ type Context struct {
 	// a conversation left idle, shortly before its prompt cache expires; 0, the
 	// default, never does.
 	IdleCompactTokens int `yaml:"idle_compact_tokens"`
+	// SubagentAdvice turns on the advice inside a subagent, whose hook jalon
+	// init installs only when it is on; false, the default, runs nothing.
+	SubagentAdvice bool `yaml:"subagent_advice"`
 }
 
 func defaultContext() Context {

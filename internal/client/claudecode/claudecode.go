@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode"
 
+	"github.com/a-lafon/jalon/internal/advisor"
 	"github.com/a-lafon/jalon/internal/client"
 )
 
@@ -147,6 +149,48 @@ func (Adapter) StopReply(reason, userMessage string) ([]byte, error) {
 		out["systemMessage"] = userMessage
 	}
 	return encode(out)
+}
+
+var _ client.SubagentAdvisor = Adapter{}
+
+// ReadSubagent reads the PostToolUse hook input. Inside a subagent it carries
+// agent_id, and transcript_path is still the session's file: the subagent's
+// own is <session file without .jsonl>/subagents/agent-<agent_id>.jsonl, as
+// seen with Claude Code 2.1.351.
+func (Adapter) ReadSubagent(stdin []byte) (client.Subagent, bool) {
+	var in struct {
+		SessionID      string `json:"session_id"`
+		AgentID        string `json:"agent_id"`
+		TranscriptPath string `json:"transcript_path"`
+	}
+	if json.NewDecoder(bytes.NewReader(stdin)).Decode(&in) != nil ||
+		!strings.HasSuffix(in.TranscriptPath, ".jsonl") || !advisor.SafeSessionID(in.AgentID) {
+		return client.Subagent{}, false
+	}
+	return client.Subagent{
+		Session: in.SessionID,
+		Agent:   in.AgentID,
+		Ref:     filepath.Join(strings.TrimSuffix(in.TranscriptPath, ".jsonl"), "subagents", "agent-"+in.AgentID+".jsonl"),
+	}, true
+}
+
+// SubagentTail reads the size from the end of the subagent's file, where every
+// entry is a sidechain one. A compaction shows as its smaller size.
+func (Adapter) SubagentTail(s client.Subagent) client.Tail {
+	return readSide(s.Ref, true, "", false, false, "")
+}
+
+func (Adapter) SubagentFloor(s client.Subagent) (int, bool) { return floorOf(s.Ref, true) }
+
+// SubagentReply adds the context next to the tool result, which the
+// subagent's model reads on its next request.
+func (Adapter) SubagentReply(modelContext string) ([]byte, error) {
+	return encode(map[string]any{
+		"hookSpecificOutput": map[string]any{
+			"hookEventName":     "PostToolUse",
+			"additionalContext": modelContext,
+		},
+	})
 }
 
 // encode writes v as one line of JSON, leaving <, > and & as they are.

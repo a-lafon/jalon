@@ -200,3 +200,33 @@ func TestGoldenHookWriteBackAfterCompaction(t *testing.T) {
 	out := runPrompt(t, cfg, hookInput("s1", repo))
 	checkGolden(t, "hook-write-back-after-compaction.golden", strings.ReplaceAll(out, repo, "<repo>"))
 }
+
+func TestGoldenSubagentHook(t *testing.T) {
+	// A subagent that starts at 30K, its requests so far, and how many tool calls
+	// the hook runs on; the output of the last call and the subagent's state file
+	// after it are compared.
+	tests := map[string]struct {
+		cfg   string
+		lines []string
+		calls int
+	}{
+		"below":    {subagentConfig, []string{sidechainLine(30_000), sidechainLine(170_000)}, 1},
+		"crossing": {subagentConfig, []string{sidechainLine(30_000), sidechainLine(185_000)}, 1},
+		"repeat":   {subagentConfig, []string{sidechainLine(30_000), sidechainLine(185_000)}, 2},
+		"off":      {thresholdsConfig, []string{sidechainLine(30_000), sidechainLine(185_000)}, 1},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := useHome(t)
+			cfg := configWith(t, tt.cfg)
+			appendSubagent(t, "s1", "a1", tt.lines...)
+			var out string
+			for range tt.calls {
+				out = runSubagent(t, cfg, subagentInput("s1", "a1"))
+			}
+			checkGolden(t, "subagent-"+name+".golden", out)
+			state, _ := os.ReadFile(filepath.Join(dir, advisor.SubagentID("s1", "a1")+".json"))
+			checkGolden(t, "subagent-"+name+".state", string(state))
+		})
+	}
+}

@@ -11,3 +11,5 @@ context:
   stale_after_turns: 5         # tool results older than this many user turns count as stale
   idle_compact_tokens: 0       # with the mod (jalon init --mod): growth above the starting size from which a conversation left
                                # idle is compacted shortly before its prompt cache expires; 0 never does
+  subagent_advice: false       # true, then jalon init: a subagent whose context grew by advise_tokens above its own start is
+                               # told once to finish its step and hand back a report

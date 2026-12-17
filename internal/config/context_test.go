@@ -29,6 +29,14 @@ func TestContextDefaultsAndOverrides(t *testing.T) {
 	if cfg.Context.IdleCompactTokens != 50000 {
 		t.Errorf("idle_compact_tokens = %d, want 50000", cfg.Context.IdleCompactTokens)
 	}
+
+	cfg, err = Load(writeConfig(t, "context:\n  subagent_advice: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Context.SubagentAdvice {
+		t.Error("subagent_advice = false, want true")
+	}
 }
 
 func TestContextValidation(t *testing.T) {

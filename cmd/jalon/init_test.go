@@ -373,6 +373,31 @@ func TestInitSetsAThresholdAndKeepsTheOtherKeys(t *testing.T) {
 	}
 }
 
+func TestInitInstallsTheSubagentHookOnlyWhenTheConfigTurnsItOn(t *testing.T) {
+	withExecutable(t, testExe)
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	subCmd := testExe + " hook subagent --client claude-code"
+	if out := runInitOK(t, "-settings", settings); strings.Contains(out, "subagent hook") {
+		t.Errorf("off by default, output = %q", out)
+	}
+	if b, _ := os.ReadFile(settings); strings.Contains(string(b), "PostToolUse") {
+		t.Errorf("off by default, settings:\n%s", b)
+	}
+	cfg := homeConfig(t, "context:\n  subagent_advice: true\n", 0o600)
+	if out := runInitOK(t, "-settings", settings); !strings.Contains(out, "subagent hook: added "+subCmd) {
+		t.Errorf("on, output = %q", out)
+	}
+	if err := os.WriteFile(cfg, []byte("context:\n  subagent_advice: false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := runInitOK(t, "-settings", settings); !strings.Contains(out, "subagent hook: removed "+subCmd) {
+		t.Errorf("off again, output = %q", out)
+	}
+	if b, _ := os.ReadFile(settings); strings.Contains(string(b), "subagent") {
+		t.Errorf("off again, settings:\n%s", b)
+	}
+}
+
 func TestInitThresholdUnchanged(t *testing.T) {
 	withExecutable(t, testExe)
 	settings, cfg := filepath.Join(t.TempDir(), "settings.json"), homeConfig(t, commentedConfig, 0o600)

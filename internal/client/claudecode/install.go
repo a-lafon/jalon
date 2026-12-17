@@ -29,16 +29,20 @@ func (Adapter) SettingsPath() (string, error) {
 var statusLineWords = []string{"statusline"}
 
 // hookKinds are Jalon's hooks: the settings event each runs on, its name in
-// the actions, and the words that follow the executable in its command.
+// the actions, and the words that follow the executable in its command. An
+// optional one runs on every tool call, so it is installed only when its
+// feature is on, and removed when it is off.
 var hookKinds = []struct {
 	event, name string
 	words       []string
+	optional    bool
 }{
-	{"UserPromptSubmit", "prompt hook", []string{"hook", "prompt"}},
-	{"Stop", "stop hook", []string{"hook", "stop"}},
+	{"UserPromptSubmit", "prompt hook", []string{"hook", "prompt"}, false},
+	{"Stop", "stop hook", []string{"hook", "stop"}, false},
+	{"PostToolUse", "subagent hook", []string{"hook", "subagent"}, true},
 }
 
-func (Adapter) Install(settings []byte, exe string, display client.Display) ([]byte, []string, error) {
+func (Adapter) Install(settings []byte, exe string, display client.Display, subagents bool) ([]byte, []string, error) {
 	root, err := parseObject(settings)
 	if err != nil {
 		return nil, nil, err
@@ -49,6 +53,17 @@ func (Adapter) Install(settings []byte, exe string, display client.Display) ([]b
 	var actions []string
 	changed := false
 	for _, k := range hookKinds {
+		if k.optional && !subagents {
+			_, edited, err := editHooks(&root, k.event, k.words, func(cmd string) (string, bool) {
+				actions = append(actions, k.name+": removed "+cmd+", context.subagent_advice is off")
+				return "", false
+			})
+			if err != nil {
+				return nil, nil, err
+			}
+			changed = changed || edited
+			continue
+		}
 		hookCmd := quoteExe(exe) + " " + strings.Join(k.words, " ") + " --client claude-code"
 		found, edited, err := editHooks(&root, k.event, k.words, func(cmd string) (string, bool) {
 			next := withExe(cmd, exe)
@@ -133,7 +148,7 @@ func (Adapter) Uninstall(settings []byte) ([]byte, []string, error) {
 			return nil, nil, err
 		}
 		changed = changed || edited
-		if found == 0 {
+		if found == 0 && !k.optional {
 			actions = append(actions, k.name+": not installed")
 		}
 	}

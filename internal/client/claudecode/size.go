@@ -65,6 +65,12 @@ var collectBudget = 100 * time.Millisecond
 // skipped. It reads the last 1 MB, then up to 8 MB until it finds what it looks
 // for.
 func readTail(path, promptID string, typed, collect bool, since string) client.Tail {
+	return readSide(path, false, promptID, typed, collect, since)
+}
+
+// readSide is readTail over the entries whose isSidechain is sidechain: false
+// for a session file, true for a subagent's file, where every entry is one.
+func readSide(path string, sidechain bool, promptID string, typed, collect bool, since string) client.Tail {
 	f, err := os.Open(path)
 	if err != nil {
 		return client.Tail{}
@@ -90,7 +96,7 @@ func readTail(path, promptID string, typed, collect bool, since string) client.T
 				buf = nil
 			}
 		}
-		tail, sized := scanTail(buf, promptID, typed, collect, since, deadline)
+		tail, sized := scanSide(buf, sidechain, promptID, typed, collect, since, deadline)
 		if sized && (!typed || tail.Typed) || start == 0 || window >= tailMax {
 			return tail
 		}
@@ -142,6 +148,11 @@ var (
 // decided the size, even to say there is none. With collect it also collects the
 // largest tool results, until deadline passes.
 func scanTail(buf []byte, promptID string, typed, collect bool, since string, deadline time.Time) (tail client.Tail, sized bool) {
+	return scanSide(buf, false, promptID, typed, collect, since, deadline)
+}
+
+// scanSide is scanTail over the entries whose isSidechain is sidechain.
+func scanSide(buf []byte, sidechain bool, promptID string, typed, collect bool, since string, deadline time.Time) (tail client.Tail, sized bool) {
 	// The section is looked for back to the turn's own prompt: the model gives
 	// it before the handoff file, so it is not always the turn's last message.
 	section := typed && promptID != ""
@@ -181,16 +192,16 @@ func scanTail(buf []byte, promptID string, typed, collect bool, since string, de
 			continue
 		}
 		switch {
-		case lookResult && e.Type == "user" && !e.IsSidechain:
+		case lookResult && e.Type == "user" && e.IsSidechain == sidechain:
 			tail.Outputs = keepLargest(tail.Outputs, transcript.ToolResults(e.Message.Content))
-		case lookUse && e.Type == "assistant" && !e.IsSidechain:
+		case lookUse && e.Type == "assistant" && e.IsSidechain == sidechain:
 			nameOutputs(tail.Outputs, transcript.ToolCalls(e.Message.Content))
 		}
 		// Apart, since the entry that gave the section often carries the size too.
-		if lookSection && e.Type == "assistant" && !e.IsSidechain && messageSection(e.Message.Content) {
+		if lookSection && e.Type == "assistant" && e.IsSidechain == sidechain && messageSection(e.Message.Content) {
 			tail.Section, section = true, false
 		}
-		if e.Type == "attachment" && !e.IsSidechain {
+		if e.Type == "attachment" && e.IsSidechain == sidechain {
 			tail.Advised = tail.Advised || lookAdvised
 			tail.Reminded = tail.Reminded || lookReminded
 		}
@@ -201,11 +212,11 @@ func scanTail(buf []byte, promptID string, typed, collect bool, since string, de
 			// The collection stops here too: what precedes the boundary is not in
 			// the context. Compacted only while the search for it is still on.
 			tail.Compacted, boundary, collect = boundary, false, false
-		case lookSince && e.Type == "user" && !e.IsSidechain && e.Origin.Kind == "human" && e.PromptID == since:
+		case lookSince && e.Type == "user" && e.IsSidechain == sidechain && e.Origin.Kind == "human" && e.PromptID == since:
 			boundary = false
 		}
 		switch {
-		case lookTyped && e.Type == "user" && !e.IsSidechain && e.Origin.Kind == "human":
+		case lookTyped && e.Type == "user" && e.IsSidechain == sidechain && e.Origin.Kind == "human":
 			tail.Typed = promptID == "" || e.PromptID == promptID
 			// The turn's own prompt: what comes before it is an earlier turn.
 			section = section && !tail.Typed
@@ -215,7 +226,7 @@ func scanTail(buf []byte, promptID string, typed, collect bool, since string, de
 			if e.CompactMetadata.PostTokens != nil {
 				tail.Size = *e.CompactMetadata.PostTokens
 			}
-		case e.Type == "assistant" && !e.IsSidechain && e.Message.Usage != nil:
+		case e.Type == "assistant" && e.IsSidechain == sidechain && e.Message.Usage != nil:
 			u := e.Message.Usage
 			if n := u.Input + u.CacheRead + u.CacheCreation; n > 0 {
 				tail.Size, sized = n, true

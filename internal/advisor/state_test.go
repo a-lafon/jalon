@@ -221,6 +221,24 @@ func TestSweepDeletesOnlyOldStateFiles(t *testing.T) {
 	Sweep(filepath.Join(dir, "missing"), t0, time.Hour) // no folder: no panic
 }
 
+func TestSubagentStateIsItsOwnFileSweptLikeASession(t *testing.T) {
+	dir := t.TempDir()
+	session := "6c0e5f2a-0000-4000-8000-000000000001"
+	old, fresh := SubagentID(session, "a1b2c3"), SubagentID(session, "d4e5f6")
+	if !SafeSessionID(old) {
+		t.Fatalf("%q is not a safe state ID", old)
+	}
+	Record(dir, session, 1, t0, "", false, false)
+	Record(dir, old, 1, t0.Add(-8*24*time.Hour), "", false, false)
+	Record(dir, fresh, 1, t0, "", false, false)
+	Sweep(dir, t0, 7*24*time.Hour)
+	for id, want := range map[string]bool{session: true, old: false, fresh: true} {
+		if _, ok := Load(dir, id); ok != want {
+			t.Errorf("%s kept = %v, want %v", id, ok, want)
+		}
+	}
+}
+
 func TestSweepTouchesNothingButOldStateAndTempFiles(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "sessions")

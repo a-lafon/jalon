@@ -7,7 +7,7 @@
 
 **A context advisor for Claude Code.**
 
-Jalon tells you when a long conversation is worth resetting, and has the session's own model prepare the reset: a new session, a handoff file to resume from, or a `/compact` line that names what to keep. One binary, two hooks, no daemon, no network.
+Jalon tells you when a long conversation is worth resetting, and has the session's own model prepare the reset: a new session, a handoff file to resume from, or a `/compact` line that names what to keep. One binary, two hooks (a third, for subagents, if you turn it on), no daemon, no network.
 
 <p align="center"><img alt="A Claude Code session on a todo API. Asked why PATCH /todos/:id returns 500 since a deploy, the model finds the cause in the production log and ends with a quoted block starting with Jalon that recommends a compact, with a /compact line keeping the cause and dropping the log; the line is pasted and the conversation compacted. Asked to fix the bug and plan a move to SQLite for tomorrow, the model recommends a handoff, writes it and gives /clear and /jalon-resume; after them, the new conversation sums up the handoff in three points" src="assets/demo.gif" width="860"></p>
 
@@ -86,7 +86,8 @@ Jalon advises; you act. It never:
 - **runs a command**: you type `/clear`, `/compact` or the resume line yourself; the one exception is [idle compaction](docs/how-it-works.md#idle-compaction), off unless you turn it on;
 - **rewrites anything** in a prompt, the conversation or a tool output;
 - **sends anything anywhere**: it makes no network call, and reads your transcripts on your machine;
-- **moves, edits or deletes a handoff**.
+- **moves, edits or deletes a handoff**;
+- **stops, kills or relaunches a subagent**: with [advice inside a subagent](docs/how-it-works.md#advice-inside-a-subagent), off unless you turn it on, a subagent whose context has grown past the threshold is told once to finish its step and hand back a report; when it stops is the model's choice.
 
 What it reads from Claude Code's transcripts, and the few files it writes, are in [what Jalon reads and writes](docs/how-it-works.md#what-jalon-reads-and-writes).
 

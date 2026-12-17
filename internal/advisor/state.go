@@ -68,6 +68,12 @@ func idRune(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_'
 }
 
+// SubagentID is the state ID of a subagent of a session: its own file next to
+// the session's, so subagents running at once never write the same file, and
+// Sweep deletes it like a session's. "_" appears in no session ID Claude Code
+// gives, which are UUIDs.
+func SubagentID(session, agent string) string { return session + "_" + agent }
+
 func statePath(dir, id string) string { return filepath.Join(dir, id+".json") }
 
 // Load reads the state of a session. It returns false when there is none, it

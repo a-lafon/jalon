@@ -2127,3 +2127,139 @@ func TestOutputsListNamesAResultItCouldNotName(t *testing.T) {
 		t.Errorf("list = %q", got)
 	}
 }
+
+// subagentConfig is thresholdsConfig with the advice inside subagents on.
+const subagentConfig = thresholdsConfig + "  subagent_advice: true\n"
+
+// subagentFile is where Claude Code keeps the transcript of a subagent of a
+// session whose transcript is transcriptFile(session).
+func subagentFile(session, agent string) string {
+	return filepath.Join(os.Getenv("HOME"), "transcripts", session, "subagents", "agent-"+agent+".jsonl")
+}
+
+// sidechainLine is a subagent's request of the given prompt size: every entry
+// of a subagent's file is a sidechain one.
+func sidechainLine(size int) string {
+	return strings.Replace(assistantLine(size), `"isSidechain":false`, `"isSidechain":true`, 1)
+}
+
+func appendSubagent(t *testing.T, session, agent string, lines ...string) {
+	t.Helper()
+	path := subagentFile(session, agent)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, l := range lines {
+		if _, err := f.WriteString(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// subagentInput is the PostToolUse input of a tool call inside subagent agent;
+// "" for agent is a tool call of the main conversation, which has no agent_id.
+func subagentInput(session, agent string) string {
+	in := map[string]string{"session_id": session, "transcript_path": transcriptFile(session), "hook_event_name": "PostToolUse", "tool_name": "Bash"}
+	if agent != "" {
+		in["agent_id"], in["agent_type"] = agent, "general-purpose"
+	}
+	b, _ := json.Marshal(in)
+	return string(b)
+}
+
+func runSubagent(t *testing.T, configPath, stdin string) string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := runSubagentHook(context.Background(), []string{"-config", configPath}, strings.NewReader(stdin), &out, hookNow); err != nil {
+		t.Fatalf("hook subagent: %v", err)
+	}
+	return out.String()
+}
+
+func TestSubagentHookAdvisesOnceAtTheCrossing(t *testing.T) {
+	dir := useHome(t)
+	cfg := configWith(t, subagentConfig)
+	in := subagentInput("s1", "a1")
+
+	// The subagent starts at 30K: 150K above it is the threshold.
+	appendSubagent(t, "s1", "a1", sidechainLine(30_000), sidechainLine(170_000))
+	if out := runSubagent(t, cfg, in); out != "" {
+		t.Errorf("below the threshold: %q", out)
+	}
+	appendSubagent(t, "s1", "a1", sidechainLine(185_000))
+	out := runSubagent(t, cfg, in)
+	if !strings.Contains(out, `"hookEventName":"PostToolUse"`) || !strings.Contains(out, "185K tokens, 155K above its first request") {
+		t.Errorf("at the crossing: %q", out)
+	}
+	for _, not := range []string{"push", "merge", "systemMessage"} {
+		if strings.Contains(out, not) {
+			t.Errorf("the advice says %q: %s", not, out)
+		}
+	}
+	// Later tool calls, below the next step: silent.
+	appendSubagent(t, "s1", "a1", sidechainLine(200_000))
+	if out := runSubagent(t, cfg, in); out != "" {
+		t.Errorf("after the advice: %q", out)
+	}
+	// advise_step_tokens above the advice: given again.
+	appendSubagent(t, "s1", "a1", sidechainLine(335_000))
+	if out := runSubagent(t, cfg, in); !strings.Contains(out, "335K tokens") {
+		t.Errorf("a step later: %q", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "s1.json")); err == nil {
+		t.Error("the subagent hook wrote the session's own state")
+	}
+}
+
+func TestSubagentHookAfterACompactionInTheSubagent(t *testing.T) {
+	useHome(t)
+	cfg := configWith(t, subagentConfig)
+	in := subagentInput("s1", "a1")
+	appendSubagent(t, "s1", "a1", sidechainLine(30_000), sidechainLine(190_000))
+	if out := runSubagent(t, cfg, in); out == "" {
+		t.Fatal("no advice at the crossing")
+	}
+	appendSubagent(t, "s1", "a1", `{"type":"system","subtype":"compact_boundary","isSidechain":true,"compactMetadata":{"postTokens":20000}}`+"\n")
+	if out := runSubagent(t, cfg, in); out != "" {
+		t.Errorf("right after the compaction: %q", out)
+	}
+	// Regrown past the threshold above its first request, less than a step above
+	// the last advice: the compaction reset it, so it is given again.
+	appendSubagent(t, "s1", "a1", sidechainLine(185_000))
+	if out := runSubagent(t, cfg, in); !strings.Contains(out, "185K tokens") {
+		t.Errorf("regrown after the compaction: %q", out)
+	}
+}
+
+func TestSubagentHookIsSilentOutsideASubagent(t *testing.T) {
+	tests := map[string]struct{ cfg, stdin string }{
+		"main conversation": {subagentConfig, subagentInput("s1", "")},
+		"feature off":       {thresholdsConfig, subagentInput("s1", "a1")},
+		"context off":       {"context:\n  enabled: false\n  subagent_advice: true\n", subagentInput("s1", "a1")},
+		"no subagent file":  {subagentConfig, subagentInput("s1", "a2")},
+		"unsafe agent id":   {subagentConfig, strings.Replace(subagentInput("s1", "a1"), `"a1"`, `"../a1"`, 1)},
+		"unsafe session":    {subagentConfig, strings.Replace(subagentInput("s1", "a1"), `"session_id":"s1"`, `"session_id":"../s1"`, 1)},
+		"malformed":         {subagentConfig, `{"agent_id":`},
+		"empty":             {subagentConfig, ``},
+		"not a transcript":  {subagentConfig, `{"session_id":"s1","agent_id":"a1","transcript_path":"/"}`},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := useHome(t)
+			// Past the threshold in the main conversation and in subagent a1.
+			appendTranscript(t, "s1", typedPrompt("p0"), assistantLine(startSize), assistantLine(300_000))
+			appendSubagent(t, "s1", "a1", sidechainLine(30_000), sidechainLine(300_000))
+			if out := runSubagent(t, configWith(t, tt.cfg), tt.stdin); out != "" {
+				t.Errorf("output = %q, want none", out)
+			}
+			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+				t.Errorf("state written: %v", entries)
+			}
+		})
+	}
+}
