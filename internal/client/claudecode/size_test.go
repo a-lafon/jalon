@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -422,6 +423,25 @@ func TestReadTailCollectsTheLargestOutputs(t *testing.T) {
 	// The two small results answered together did not displace them.
 	if got.Outputs[2].Bytes >= got.Outputs[1].Bytes {
 		t.Errorf("third = %+v", got.Outputs[2])
+	}
+}
+
+// The advice path also brings the files the main conversation's file tools
+// named, every one of them and not only those of the largest results, with
+// their whole path; the reminder path, which asks for no list, gets none.
+func TestReadTailCollectsTheFilesWorkedOn(t *testing.T) {
+	got := toolsTail(t)
+	slices.Sort(got.Files)
+	if want := []string{"/src/go.mod", "/src/internal/parser/parser.go"}; !slices.Equal(got.Files, want) {
+		t.Errorf("files = %q, want %q", got.Files, want)
+	}
+	raw, err := os.ReadFile(toolsFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := append(strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n"), sizeLine(212_000, false))
+	if got := readTail(writeLines(t, lines...), "", true, false, ""); len(got.Files) != 0 {
+		t.Errorf("files = %q without the collection", got.Files)
 	}
 }
 

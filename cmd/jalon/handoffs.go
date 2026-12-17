@@ -82,6 +82,14 @@ func runHandoffs(args []string, out io.Writer) error {
 	if left != "" {
 		fmt.Fprintln(out, left)
 	}
+	// Named, not printed: the resume names them and opens one only when asked.
+	for _, r := range relatedOf(filepath.Join(folder, picked)) {
+		if r = relHandoff(folder, r); slices.Contains(names, r) {
+			fmt.Fprintf(out, "Related: %s, %q\n", r, firstHeading(filepath.Join(folder, r)))
+		} else {
+			fmt.Fprintf(out, "Related: %s, which %s names and which is not in the folder.\n", r, picked)
+		}
+	}
 	if err := printHandoff(out, folder, picked, ""); err != nil {
 		return err
 	}
@@ -215,6 +223,19 @@ func followsOf(path string) string {
 		return strings.TrimSpace(v), ok
 	})
 	return f
+}
+
+// relatedOf is what the Related: lines among the handoff's first headLines
+// lines name: handoffs of other threads its session's model chose to relate.
+func relatedOf(path string) []string {
+	var out []string
+	headLine(path, func(line string) (string, bool) {
+		if v, ok := strings.CutPrefix(line, "Related:"); ok && strings.TrimSpace(v) != "" {
+			out = append(out, strings.TrimSpace(v))
+		}
+		return "", false
+	})
+	return out
 }
 
 // headLine is the value match finds in the first of the file's first headLines
@@ -379,6 +400,118 @@ func citedFiles(root, path string) map[string]bool {
 		files[ctxreport.RelTo(root, p)] = true
 	}
 	return files
+}
+
+// maxRelated is how many handoffs of other threads an advice offers at most.
+const maxRelated = 3
+
+// candidate is a handoff of another thread that an advice offers to relate.
+type candidate struct {
+	name, title string
+	score       float64
+}
+
+// relatedCandidates are at most maxRelated handoffs of other threads of the
+// project at root that cite files the session worked on, by their paths files,
+// the highest score first. A file counts for one over the number of threads
+// whose handoffs cite it, so a file every session reads weighs little; a
+// handoff's score is the sum over the files it shares with the session, and a
+// thread gives only its best handoff, the latest on a tie. The session's own
+// thread is never one: thread, the threads of parent and the handoffs it
+// follows, and those of the handoffs whose Session: line names session.
+func relatedCandidates(root string, files []string, thread, parent, session string) []candidate {
+	worked := map[string]bool{}
+	for _, f := range files {
+		if !handoff.IsPath(f) { // a handoff is the memory itself, not a file it points to
+			worked[ctxreport.RelTo(root, f)] = true
+		}
+	}
+	if len(worked) == 0 {
+		return nil
+	}
+	folder := filepath.Join(root, ".jalon", "handoffs")
+	names, err := listHandoffs(folder)
+	if err != nil {
+		return nil
+	}
+	type cites struct {
+		name, thread string
+		files        []string
+	}
+	var hs []cites
+	citing := map[string]map[string]bool{} // the threads that cite each file
+	follows := map[string]string{}
+	var sessions []string
+	for _, n := range names {
+		b, err := os.ReadFile(filepath.Join(folder, n))
+		if err != nil {
+			continue
+		}
+		text := string(b)
+		h := cites{name: n, thread: cmp.Or(threadOf(n), n)}
+		for _, p := range handoff.Paths(text) {
+			f := ctxreport.RelTo(root, p)
+			if citing[f] == nil {
+				citing[f] = map[string]bool{}
+			}
+			citing[f][h.thread] = true
+			h.files = append(h.files, f)
+		}
+		hs = append(hs, h)
+		follows[n] = relHandoff(folder, headOf(text, "Follows:"))
+		if session != "" && headOf(text, "Session:") == session {
+			sessions = append(sessions, n)
+		}
+	}
+	own := map[string]bool{thread: true}
+	seen := map[string]bool{}
+	for _, n := range append(sessions, parent) {
+		for ; n != "" && !seen[n]; n = follows[n] {
+			seen[n], own[cmp.Or(threadOf(n), n)] = true, true
+		}
+	}
+	best := map[string]candidate{}
+	for _, h := range hs {
+		if own[h.thread] {
+			continue
+		}
+		slices.Sort(h.files)
+		score := 0.0
+		for i, f := range h.files {
+			if worked[f] && (i == 0 || h.files[i-1] != f) {
+				score += 1 / float64(len(citing[f]))
+			}
+		}
+		if score > 0 && score >= best[h.thread].score {
+			best[h.thread] = candidate{name: h.name, score: score}
+		}
+	}
+	var out []candidate
+	for _, c := range best {
+		out = append(out, c)
+	}
+	slices.SortFunc(out, func(a, b candidate) int {
+		return cmp.Or(cmp.Compare(b.score, a.score), strings.Compare(b.name, a.name))
+	})
+	out = out[:min(len(out), maxRelated)]
+	for i := range out {
+		out[i].title = firstHeading(filepath.Join(folder, out[i].name))
+	}
+	return out
+}
+
+// headOf is the value after prefix on the first of text's first headLines
+// lines that starts with it, "" when none does.
+func headOf(text, prefix string) string {
+	for i, line := range strings.SplitN(text, "\n", headLines+1) {
+		if i == headLines {
+			break
+		}
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), prefix); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 // kb is size in kilobytes, rounded up, as "86 KB".

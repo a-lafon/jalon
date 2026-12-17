@@ -98,6 +98,13 @@ func TestGoldenHook(t *testing.T) {
 			assistantLine(120_000)}, "repo", 1},
 		// Below the threshold, the user asks for the advice.
 		"advise-asked": {[]string{typedPrompt("p0"), assistantLine(50_000), assistantLine(120_000)}, "repo", 1},
+		// The session read two files of the project that handoffs of other threads
+		// cite: the advice names those handoffs for Related: lines.
+		"crossing-related": {[]string{typedPrompt("p0"), assistantLine(50_000),
+			// No results, which would put the temporary path, cut short, in the list.
+			toolUseLine("t1", "Read", "file_path", "<repo>/internal/lexer/lexer.go"),
+			toolUseLine("t2", "Edit", "file_path", "<repo>/README.md"),
+			assistantLine(212_000)}, "repo", 1},
 		// The agent cd'ed out of the project: the folder stays in the project.
 		"crossing-moved-cwd": {[]string{typedPrompt("p0"), assistantLine(50_000), assistantLine(212_000)}, "plain", 1},
 	}
@@ -106,12 +113,25 @@ func TestGoldenHook(t *testing.T) {
 	// The prompt of the cases that type a command, with Jalon's skills installed;
 	// "hi" for the others.
 	commands := map[string]string{"handoff-asked": "/jalon-handoff the parser work", "advise-asked": "/jalon-advise"}
+	// The handoff folder of the cases that have one, by name and text.
+	handoffs := map[string]map[string]string{"crossing-related": {
+		"2026-10-09/0900-aaaaaaaa-lexer.md":  "Session: s7\n\n# Lexer error positions\nFixed internal/lexer/lexer.go; see README.md.\n",
+		"2026-10-10/0900-bbbbbbbb-readme.md": "Session: s8\n\n# Install section\nRewrote README.md.\n",
+		"2026-10-11/0900-cccccccc-other.md":  "Session: s9\n\n# Unrelated\nOnly internal/parser/parser.go.\n",
+	}}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			dir := useHome(t)
 			cfg := configWith(t, thresholdsConfig)
-			appendTranscript(t, "s1", tt.lines...)
 			repo := gitRepo(t)
+			for _, l := range tt.lines {
+				appendTranscript(t, "s1", strings.ReplaceAll(l, "<repo>", repo))
+			}
+			for name, text := range handoffs[name] {
+				if err := os.WriteFile(writeHandoff(t, repo, name), []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			plain := t.TempDir()
 			if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o755); err != nil {
 				t.Fatal(err)
@@ -199,4 +219,26 @@ func TestGoldenHookWriteBackAfterCompaction(t *testing.T) {
 	writeHandoff(t, repo, "2026-10-12/0900-a1b2c3d4-parser.md")
 	out := runPrompt(t, cfg, hookInput("s1", repo))
 	checkGolden(t, "hook-write-back-after-compaction.golden", strings.ReplaceAll(out, repo, "<repo>"))
+}
+
+// With handoffs of other threads that cite none of the files the session
+// worked on, the advice is the one with no handoff at all, byte for byte: read
+// from the golden file, never rewritten by -update.
+func TestHookWithNoRelatedCandidateIsUnchanged(t *testing.T) {
+	useHome(t)
+	cfg := configWith(t, thresholdsConfig)
+	repo := gitRepo(t)
+	appendTranscript(t, "s1", typedPrompt("p0"), assistantLine(50_000),
+		toolUseLine("t1", "Read", "file_path", filepath.Join(repo, "go.mod")),
+		assistantLine(212_000))
+	if err := os.WriteFile(writeHandoff(t, repo, "2026-10-09/0900-aaaaaaaa-lexer.md"), []byte("Session: s7\n\n# Lexer\ninternal/lexer/lexer.go\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join(goldenDir, "hook-crossing.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.ReplaceAll(runPrompt(t, cfg, hookInputText("s1", repo, "hi")), repo, "<repo>"); got != string(want) {
+		t.Errorf("the advice changed with no candidate\n got: %q\nwant: %q", got, want)
+	}
 }

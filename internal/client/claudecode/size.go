@@ -57,7 +57,8 @@ var collectBudget = 100 * time.Millisecond
 // outside it shows as false.
 //
 // With collect, which needs typed, Outputs are also collected: the largest tool
-// results of what was read, which only the advice path asks for, within
+// results of what was read, and Files, the paths its file tools named, which
+// only the advice path asks for, within
 // collectBudget and back to a compact_boundary, since what precedes one is no
 // longer in the context.
 //
@@ -171,8 +172,9 @@ func scanTail(buf []byte, promptID string, typed, collect bool, since string, de
 		lookSince := boundary && since != "" && bytes.Contains(line, humanMark)
 		lookResult := collect && bytes.Contains(line, resultMark)
 		// Scanning backwards, a result is met before the call it answers, and
-		// one that did not make the list is never named.
-		lookUse := collect && len(tail.Outputs) > 0 && bytes.Contains(line, useMark)
+		// one that did not make the list is never named; every call is read for
+		// the file it names.
+		lookUse := collect && bytes.Contains(line, useMark)
 		if !lookSize && !lookTyped && !lookSection && !lookAdvised && !lookReminded && !lookBoundary && !lookSince && !lookResult && !lookUse {
 			continue
 		}
@@ -185,6 +187,9 @@ func scanTail(buf []byte, promptID string, typed, collect bool, since string, de
 			tail.Outputs = keepLargest(tail.Outputs, transcript.ToolResults(e.Message.Content))
 		case lookUse && e.Type == "assistant" && !e.IsSidechain:
 			nameOutputs(tail.Outputs, transcript.ToolCalls(e.Message.Content))
+			for _, u := range transcript.FileUses(e.Message.Content, time.Time{}) {
+				tail.Files = append(tail.Files, u.Path)
+			}
 		}
 		// Apart, since the entry that gave the section often carries the size too.
 		if lookSection && e.Type == "assistant" && !e.IsSidechain && messageSection(e.Message.Content) {
