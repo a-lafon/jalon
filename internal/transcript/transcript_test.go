@@ -294,12 +294,18 @@ func TestReadDirReadsTheSubagentsOfASession(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	call := func(msg, id, tool string) string {
+		return fmt.Sprintf(`{"type":"assistant","isSidechain":true,"timestamp":"2026-10-06T08:01:01Z","message":{"id":%q,"content":[{"type":"tool_use","id":%q,"name":%q,"input":{}}],`+
+			`"usage":{"input_tokens":2,"cache_read_input_tokens":10000,"cache_creation_input_tokens":5000}}}`, msg, id, tool)
+	}
 	write(filepath.Join(dir, "p", "s1.jsonl"), userText("2026-10-06T08:00:00Z", "x"), assistant("2026-10-06T08:00:01Z", "m1", 1, 100, 0, 5))
 	write(filepath.Join(subs, "agent-a.jsonl"),
 		sidechain(userText("2026-10-06T08:01:00Z", "task")),
 		sidechain(assistant("2026-10-06T08:01:01Z", "a1", 2, 10_000, 5_000, 5)),
-		sidechain(assistant("2026-10-06T08:01:01Z", "a1", 2, 10_000, 5_000, 5)), // a second content block
+		call("a1", "t1", "Bash"), // a second content block
+		call("a1", "t2", "Bash"),
 		sidechain(assistant("2026-10-06T08:01:02Z", "a2", 2, 15_000, 3_000, 5)),
+		call("a2", "t3", "Read"),
 		`{"type":"hologram"}`,
 	)
 	write(filepath.Join(subs, "agent-a.meta.json"), `{"agentType":"general-purpose","description":"not kept"}`)
@@ -320,12 +326,15 @@ func TestReadDirReadsTheSubagentsOfASession(t *testing.T) {
 	if rs := got[1].Requests; len(rs) != 1 || rs[0].PromptTokens != 9_001 {
 		t.Errorf("agent-b requests = %+v, want 9,001", rs)
 	}
+	if tools := got[0].Tools; len(tools) != 2 || tools["Bash"] != 2 || tools["Read"] != 1 || got[1].Tools != nil {
+		t.Errorf("tools = %v and %v, want Bash 2, Read 1, then none", tools, got[1].Tools)
+	}
 	if len(convs[0].Requests) != 1 {
 		t.Errorf("main requests = %+v, want the session's own only", convs[0].Requests)
 	}
-	// 2 session lines, 6 subagent lines: 3 assistant used, 1 user known, 1 skipped.
-	if c := r.Coverage; c.Files != 1 || c.Read != 8 || c.Interpreted != 6 || c.Ignored != 1 || c.Skipped != 1 {
-		t.Errorf("coverage = %+v, want 1 file, 8 read, 6 used, 1 known, 1 skipped", c)
+	// 2 session lines, 8 subagent lines: 6 assistant used, 1 user known, 1 skipped.
+	if c := r.Coverage; c.Files != 1 || c.Read != 10 || c.Interpreted != 8 || c.Ignored != 1 || c.Skipped != 1 {
+		t.Errorf("coverage = %+v, want 1 file, 10 read, 8 used, 1 known, 1 skipped", c)
 	}
 
 	// A /clear copies agent-a into the next session, which adds a request.
@@ -337,7 +346,9 @@ func TestReadDirReadsTheSubagentsOfASession(t *testing.T) {
 	write(filepath.Join(subs2, "agent-a.jsonl"),
 		sidechain(assistant("2026-10-06T08:01:01Z", "a1", 2, 10_000, 5_000, 5)),
 		sidechain(assistant("2026-10-06T08:01:02Z", "a2", 2, 15_000, 3_000, 5)),
+		call("a2", "t3", "Read"),
 		sidechain(assistant("2026-10-06T09:01:00Z", "a3", 2, 20_000, 3_000, 5)),
+		call("a3", "t4", "Grep"),
 	)
 	convs, err = NewReader().ReadDir(dir, time.Time{})
 	if err != nil || len(convs) != 2 {
@@ -348,6 +359,9 @@ func TestReadDirReadsTheSubagentsOfASession(t *testing.T) {
 	}
 	if got := convs[1].Subagents[0].Requests; len(got) != 1 || got[0].PromptTokens != 23_002 {
 		t.Errorf("s2's copy = %+v, want the added request only", got)
+	}
+	if got := convs[1].Subagents[0].Tools; len(got) != 1 || got["Grep"] != 1 {
+		t.Errorf("s2's copy tools = %v, want the added call only", got)
 	}
 }
 

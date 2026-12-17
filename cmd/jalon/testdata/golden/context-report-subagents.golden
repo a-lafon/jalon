@@ -1,0 +1,15 @@
+
+Subagents (transcripts)
+  3 subagents: 5.5M prompt tokens read, 22% of the 25.5M read in this period with the main conversations; their starting size, read again at each request, 27% of it
+  1 went past the advice threshold (+200,000 tokens above their first request): 91% of the subagents' prompt tokens; the hooks advise the main conversation only
+  from the request that went past it on, they read 3.0M above their first request, 54% of the subagents' prompt tokens: the most an advice inside a subagent could have avoided, an upper bound since a subagent relaunched with a smaller task would read the report handed to it
+  by agent type:
+    type             subagents  read  starting size read again
+    general-purpose  1          5.0M  24%
+    Explore          1          0.5M  60%
+    -                1          0.0M  100%
+  most read:
+    time              type             requests  first  largest  read  tool calls
+    2026-10-09 09:30  general-purpose  40        30K    260K     5.0M  Bash 20, Read 9, Grep 4, 4 others
+    2026-10-09 10:30  Explore          12        25K    60K      0.5M  Read 8, Grep 3
+    2026-10-09 11:30  -                1         15K    15K      0.0M  -
