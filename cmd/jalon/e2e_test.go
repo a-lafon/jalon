@@ -335,6 +335,10 @@ func TestE2ESubagentGetsTheAdviceOnceAtTheCrossing(t *testing.T) {
 		step{size: 106_000},
 		step{size: 31_000})
 	c.allowed = "Agent,Bash"
+	// Claude Code 2.1.301 asks a classifier model whether the Agent call is
+	// safe: two requests the script does not hold, and the call is refused. The
+	// tools here are scripted and the home is a temporary one.
+	c.mode = "bypassPermissions"
 	if err := os.WriteFile(filepath.Join(c.home, ".jalon", "config.yaml"),
 		[]byte("context:\n  advise_tokens: 50000\n  advise_step_tokens: 50000\n  subagent_advice: true\n"), 0o600); err != nil {
 		t.Fatal(err)
