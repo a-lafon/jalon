@@ -226,7 +226,8 @@ func headLine(path string, match func(string) (string, bool)) (string, bool) {
 
 // printThread prints the thread that ends with last, first handoff first, and
 // the text of all its handoffs, or of the first and the last threadTail ones
-// when they total more than threadPrintLimit.
+// when they total more than threadPrintLimit, then the pitfalls repeated across
+// all of them.
 func printThread(out io.Writer, folder string, names []string, last string) error {
 	chain := []string{last}
 	missing, namedBy := "", ""
@@ -274,7 +275,7 @@ func printThread(out io.Writer, folder string, names []string, last string) erro
 			return err
 		}
 	}
-	return nil
+	return printRepeatedPitfalls(out, folder, chain)
 }
 
 // printHandoff prints the handoff's name, what note says it is, and its text.
