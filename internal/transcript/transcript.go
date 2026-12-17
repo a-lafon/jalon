@@ -193,6 +193,10 @@ var ignoredTypes = map[string]bool{
 	"cost-state": true, "atis-latch": true, "progress": true, "summary": true,
 	"permission-mode": true, "custom-title": true, "agent-name": true,
 	"api-request": true, "api-request-blob": true, "api-request-shape": true,
+	"session-owner": true, "api-request-route": true, "pr-link": true, "tools-used": true,
+	"relocated": true, "isolation-latch": true, "agent-setting": true, "call-started": true,
+	"artifact-autoreact-ledger": true, "artifact-comment-monitor": true, "frame-link": true,
+	"bridge-session": true,
 }
 
 // Reader reads transcript files and deduplicates compactions across them.

@@ -931,3 +931,22 @@ func TestToolCallTargetIsOneBoundedLine(t *testing.T) {
 		t.Errorf("command target = %q, want the lines joined", got[0].Target)
 	}
 }
+
+// The bookkeeping entries Claude Code 2.1.3xx writes carry no context size:
+// they are known and unused, so they do not raise the format warning, which a
+// type nobody has seen still does.
+func TestReadCountsBookkeepingEntriesAsKnown(t *testing.T) {
+	kinds := []string{"session-owner", "api-request-route", "pr-link", "tools-used", "relocated", "isolation-latch",
+		"agent-setting", "call-started", "artifact-autoreact-ledger", "artifact-comment-monitor", "frame-link", "bridge-session"}
+	lines := []string{`{"type":"never-seen","sessionId":"s"}`}
+	for _, k := range kinds {
+		lines = append(lines, `{"type":"`+k+`","sessionId":"s"}`)
+	}
+	r := NewReader()
+	if _, err := r.Read("mem", strings.NewReader(strings.Join(lines, "\n"))); err != nil {
+		t.Fatal(err)
+	}
+	if want := (Coverage{Files: 1, Read: len(kinds) + 1, Ignored: len(kinds), Skipped: 1}); r.Coverage != want {
+		t.Errorf("coverage = %+v, want %+v", r.Coverage, want)
+	}
+}
