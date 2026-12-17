@@ -57,6 +57,8 @@ type Conversation struct {
 	Resume *Resume
 	// Writes are the Write tool uses of the main thread on a handoff file.
 	Writes []Write
+	// Files are the uses of the file tools of the main thread, in order.
+	Files []FileUse
 	// Subagents are the subagents of the session, read from their own files.
 	Subagents []Subagent
 }
@@ -107,6 +109,14 @@ type Resume struct {
 type Write struct {
 	Path string
 	Time time.Time
+}
+
+// FileUse is a call of a file tool on the file it names: Read, or Edit,
+// MultiEdit, Write and NotebookEdit, which change it.
+type FileUse struct {
+	Path string
+	Time time.Time
+	Edit bool
 }
 
 // Turn is a user prompt, with the prompt size of the first request it caused.
@@ -511,6 +521,7 @@ func (r *Reader) add(conv *Conversation, pending **Turn, lastMessageID *string, 
 		}
 		conv.Blocks = append(conv.Blocks, block)
 		conv.Writes = append(conv.Writes, handoffWrites(m.Content, ts)...)
+		conv.Files = append(conv.Files, fileUses(m.Content, ts)...)
 		// A synthetic message, such as "Prompt is too long", answers no advice.
 		if m.Usage == nil || m.Usage.Input+m.Usage.CacheRead+m.Usage.CacheCreate > 0 {
 			noteReply(conv, m.Content)
@@ -773,6 +784,36 @@ func handoffWrites(raw json.RawMessage, at time.Time) []Write {
 	for _, b := range blocks {
 		if b.Type == "tool_use" && b.Name == "Write" && handoff.IsPath(b.Input.FilePath) {
 			out = append(out, Write{Path: b.Input.FilePath, Time: at})
+		}
+	}
+	return out
+}
+
+// fileTools are the tools whose calls name a file, and whether they change it.
+var fileTools = map[string]bool{"Read": false, "Edit": true, "MultiEdit": true, "Write": true, "NotebookEdit": true}
+
+// fileUses are the calls of a file tool in the content of an assistant message,
+// with the whole path: ToolCalls cuts its target short.
+func fileUses(raw json.RawMessage, at time.Time) []FileUse {
+	if !bytes.Contains(raw, []byte(`"tool_use"`)) {
+		return nil
+	}
+	var blocks []struct {
+		Type  string `json:"type"`
+		Name  string `json:"name"`
+		Input struct {
+			FilePath     string `json:"file_path"`
+			NotebookPath string `json:"notebook_path"`
+		} `json:"input"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return nil
+	}
+	var out []FileUse
+	for _, b := range blocks {
+		edit, ok := fileTools[b.Name]
+		if p := cmp.Or(b.Input.FilePath, b.Input.NotebookPath); b.Type == "tool_use" && ok && p != "" {
+			out = append(out, FileUse{Path: p, Time: at, Edit: edit})
 		}
 	}
 	return out
