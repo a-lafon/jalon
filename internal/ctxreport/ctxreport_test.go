@@ -101,11 +101,14 @@ func TestAdviceCountsTheGrowthAboveTheFirstRequest(t *testing.T) {
 func TestFloorsAreTheFirstRequestOfEachConversation(t *testing.T) {
 	script := conv("script", 100, 90000, 95000)
 	script.Human = 0
-	res := Simulate([]transcript.Conversation{conv("a", 100, 50000, 120000), conv("b", 100, 230000), script}, params)
+	a := conv("a", 100, 50000, 120000)
+	a.Start = transcript.Start{Chars: 900, Parts: []transcript.Part{{Kind: transcript.PartTool, Name: "Bash", Chars: 900}}}
+	a.Calls = map[string]int{"Bash": 3}
+	res := Simulate([]transcript.Conversation{a, conv("b", 100, 230000), script}, params)
 	if len(res.Floors) != 2 || res.Floors[0].PromptTokens != 50000 || res.Floors[1].PromptTokens != 230000 {
 		t.Errorf("floors = %+v, want 50K and 230K, the program's conversation left out", res.Floors)
 	}
-	if got := res.Between(t0, t0.Add(time.Minute)); len(got.Floors) != 2 {
+	if got := res.Between(t0, t0.Add(time.Minute)); len(got.Floors) != 2 || got.Floors[0].Start.Chars != 900 || got.Floors[0].Calls["Bash"] != 3 {
 		t.Errorf("floors in the period = %+v", got.Floors)
 	}
 	if got := res.Between(t0.Add(time.Hour), t0.Add(2*time.Hour)); len(got.Floors) != 0 {

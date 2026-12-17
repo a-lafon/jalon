@@ -6,3 +6,4 @@ Starting size of the conversations (first request, transcripts)
     ~/projects/alpha  3 conversations  636K as starting size  p50 71K  max 74K  100%
     ~/perso/delta     3 conversations  270K as starting size  p50 45K  max 47K  20%
     -work-app         1 conversation   210K as starting size  p50 70K  max 70K  41%
+  what the first request of ~/projects/alpha is made of: not found in the transcript

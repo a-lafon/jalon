@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -493,6 +495,118 @@ func printStartingSize(out io.Writer, floors []ctxreport.Floor) {
 	if more := len(lines) - maxProjects; more > 0 {
 		fmt.Fprintf(out, "    %s not shown\n", cli.Plural(more, "more project"))
 	}
+	printStartParts(out, lines[0])
+}
+
+// maxParts is the number of components of a first request the starting size
+// section lists, and maxUnused the number of those never called it names.
+const (
+	maxParts  = 20
+	maxUnused = 5
+)
+
+// printStartParts prints what the first request of the project's latest
+// conversation was made of, the heaviest part first, with the calls the
+// project's conversations of the period made of each, and names the heavy
+// parts no call used. It changes nothing: what to remove is the user's call.
+func printStartParts(out io.Writer, l projectLine) {
+	var latest *ctxreport.Floor
+	calls := map[string]int{}
+	for i, f := range l.floors {
+		for name, n := range f.Calls {
+			calls[name] += n
+		}
+		if len(f.Start.Parts) > 0 && (latest == nil || f.Time.After(latest.Time)) {
+			latest = &l.floors[i]
+		}
+	}
+	if latest == nil {
+		fmt.Fprintf(out, "  what the first request of %s is made of: not found in the transcript\n", l.name)
+		return
+	}
+	parts := slices.Clone(latest.Start.Parts)
+	sort.SliceStable(parts, func(i, j int) bool { return parts[i].Chars > parts[j].Chars })
+	fmt.Fprintf(out, "  what the first request of %s is made of, in its latest conversation (%s), heaviest first; characters of the JSON the transcript holds, an estimate, not tokens; calls made in the main thread of its %s of this period:\n",
+		l.name, latest.Time.Local().Format("2006-01-02 15:04"), cli.Plural(len(l.floors), "conversation"))
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	found, rest, restChars := 0, 0, 0
+	for i, p := range parts {
+		found += p.Chars
+		if i >= maxParts {
+			rest, restChars = rest+1, restChars+p.Chars
+			continue
+		}
+		used := "-"
+		if n, what, ok := partCalls(p, calls); ok {
+			used = cli.Thousands(int64(n)) + " " + what
+		}
+		fmt.Fprintf(w, "    %s\t%s\t%s\n", partName(p), cli.Thousands(int64(p.Chars)), used)
+	}
+	w.Flush()
+	if rest > 0 {
+		fmt.Fprintf(out, "    %s, %s characters\n", cli.Plural(rest, "more component"), cli.Thousands(int64(restChars)))
+	}
+	if latest.Start.Chars > 0 {
+		fmt.Fprintf(out, "  these components make %s of the %s characters of that request (%s); the rest is the framing of its messages; it measured %s tokens\n",
+			cli.Thousands(int64(found)), cli.Thousands(int64(latest.Start.Chars)), cli.PercentOf(shareOf(int64(found), int64(latest.Start.Chars))), cli.TokensK(float64(latest.PromptTokens)))
+	} else {
+		fmt.Fprintf(out, "  the request itself is not in the transcript, so the share these components make of it is unknown; it measured %s tokens\n", cli.TokensK(float64(latest.PromptTokens)))
+	}
+	var missing []string
+	for _, kind := range []string{transcript.PartSystem, transcript.PartTool, transcript.PartInstructions, transcript.PartMemory, transcript.PartHook,
+		transcript.PartSkills, transcript.PartAgents, transcript.PartMCP, transcript.PartDeferred} {
+		if !slices.ContainsFunc(parts, func(p transcript.Part) bool { return p.Kind == kind }) {
+			missing = append(missing, kind)
+		}
+	}
+	if len(missing) > 0 {
+		fmt.Fprintf(out, "  not found in the transcript: %s\n", strings.Join(missing, ", "))
+	}
+	var unused []string
+	for _, p := range parts {
+		if n, _, ok := partCalls(p, calls); ok && n == 0 && len(unused) < maxUnused {
+			unused = append(unused, fmt.Sprintf("%s (%s)", partName(p), cli.Thousands(int64(p.Chars))))
+		}
+	}
+	if len(unused) > 0 {
+		fmt.Fprintf(out, "  heaviest never called in this period, worth removing if you do not need them (nothing was changed): %s\n", strings.Join(unused, ", "))
+	}
+}
+
+// partName names a part of a first request: its kind, and which one.
+func partName(p transcript.Part) string {
+	if p.Name == "" {
+		return p.Kind
+	}
+	return p.Kind + " " + p.Name
+}
+
+// mcpUnsafe are the characters Claude Code replaces with _ in a server's name
+// to name its tools mcp__<server>__<tool>.
+var mcpUnsafe = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
+
+// partCalls is the number of tool calls that used a part, and what they are;
+// ok is false for a part no call tells the use of, such as a hook's output.
+func partCalls(p transcript.Part, calls map[string]int) (n int, what string, ok bool) {
+	switch p.Kind {
+	case transcript.PartTool:
+		return calls[p.Name], "calls", true
+	case transcript.PartSkills:
+		return calls["Skill"], "Skill calls", true
+	case transcript.PartAgents:
+		return calls["Agent"] + calls["Task"], "Agent calls", true
+	case transcript.PartDeferred:
+		return calls["ToolSearch"], "ToolSearch calls", true
+	case transcript.PartMCP:
+		prefix := "mcp__" + mcpUnsafe.ReplaceAllString(p.Name, "_") + "__"
+		for name, c := range calls {
+			if strings.HasPrefix(name, prefix) {
+				n += c
+			}
+		}
+		return n, "calls of its tools", true
+	}
+	return 0, "", false
 }
 
 // projectLine is a project's starting sizes, and the share of the prompt
@@ -504,6 +618,8 @@ type projectLine struct {
 	// size, and share that part of what they read.
 	base  int64
 	share float64
+	// floors are its conversations.
+	floors []ctxreport.Floor
 }
 
 // projectLines groups the starting sizes by project, named by the working
@@ -546,7 +662,7 @@ func projectLines(floors []ctxreport.Floor) []projectLine {
 	lines := make([]projectLine, len(projects))
 	for i, p := range projects {
 		d, base, read := floorStats(p.floors)
-		lines[i] = projectLine{p.name, d, base, shareOf(base, read)}
+		lines[i] = projectLine{p.name, d, base, shareOf(base, read), p.floors}
 	}
 	// By the tokens the starting size accounts for, not by its median: one heavy
 	// conversation is not worth trimming before a project holding many.

@@ -13,6 +13,7 @@ import (
 
 	"github.com/a-lafon/jalon/internal/advisor"
 	"github.com/a-lafon/jalon/internal/ctxreport"
+	"github.com/a-lafon/jalon/internal/transcript"
 )
 
 func writeTranscript(t *testing.T, dir string, lines ...string) {
@@ -516,6 +517,55 @@ func TestStartingSizeByProject(t *testing.T) {
 	printStartingSize(&out, floors[len(floors)-1:])
 	if want := "  41% of the prompt tokens read by the conversations that started in this period was this starting size (0.2M of 0.5M)"; !strings.Contains(out.String(), want) {
 		t.Errorf("report does not contain %q:\n%s", want, out.String())
+	}
+}
+
+func TestStartingSizeParts(t *testing.T) {
+	t.Setenv("HOME", "/home/me")
+	part := func(kind, name string, chars int) transcript.Part {
+		return transcript.Part{Kind: kind, Name: name, Chars: chars}
+	}
+	older := floor("/t/-home-me-app", "/home/me/app", 1, 60_000, 600_000, 120_000)
+	older.Start = transcript.Start{Chars: 100, Parts: []transcript.Part{part(transcript.PartTool, "Old", 100)}}
+	older.Calls = map[string]int{"Bash": 40, "mcp__plugin_kit_db__query": 2}
+	latest := floor("/t/-home-me-app", "/home/me/app", 5, 62_000, 620_000, 124_000)
+	latest.Start = transcript.Start{Chars: 151_000, Parts: []transcript.Part{
+		part(transcript.PartSystem, "", 12_000),
+		part(transcript.PartTool, "Bash", 3_700),
+		part(transcript.PartTool, "Planner", 5_800),
+		part(transcript.PartHook, "SessionStart:startup", 14_000),
+		part(transcript.PartSkills, "", 30_000),
+		part(transcript.PartAgents, "", 9_800),
+		part(transcript.PartDeferred, "", 13_500),
+		part(transcript.PartMCP, "plugin:kit:db", 3_300),
+		part(transcript.PartMCP, "docs", 2_100),
+		part(transcript.PartInstructions, "", 9_200),
+		part(transcript.PartOther, "environment", 3_000),
+		part(transcript.PartPrompt, "", 700),
+	}}
+	latest.Calls = map[string]int{"Bash": 1_200, "Agent": 3, "ToolSearch": 12}
+	// The latest conversation's time is printed, in local time.
+	older.Time, latest.Time = time.Date(2026, 10, 12, 9, 1, 0, 0, time.Local), time.Date(2026, 10, 12, 9, 5, 0, 0, time.Local)
+	// The lighter project has no parts: the heaviest one is described.
+	other := floor("/t/-home-me-notes", "/home/me/notes", 2, 40_000, 400_000, 80_000)
+	var out bytes.Buffer
+	printStartingSize(&out, []ctxreport.Floor{older, latest, other})
+	checkGolden(t, "context-report-starting-size-parts.golden", out.String())
+
+	// Without the request entry, the share the parts make of it is not given.
+	latest.Start.Chars = 0
+	for i := range 20 {
+		latest.Start.Parts = append(latest.Start.Parts, part(transcript.PartTool, fmt.Sprintf("T%02d", i), 10))
+	}
+	out.Reset()
+	printStartingSize(&out, []ctxreport.Floor{latest})
+	for _, want := range []string{
+		"  the request itself is not in the transcript, so the share these components make of it is unknown; it measured 62K tokens\n",
+		"    12 more components, 120 characters\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report does not contain %q:\n%s", want, out.String())
+		}
 	}
 }
 
