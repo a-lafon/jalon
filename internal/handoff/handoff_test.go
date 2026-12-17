@@ -3,6 +3,7 @@ package handoff
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -21,6 +22,26 @@ func TestMentions(t *testing.T) {
 	}
 	if !ms[0].In("/home/me/repo") || ms[0].In("/home/me/other") || ms[0].Name != "2026-10-09-1402-abcd1234-x.md" {
 		t.Errorf("first mention = %+v", ms[0])
+	}
+}
+
+func TestPaths(t *testing.T) {
+	tests := map[string]struct {
+		text string
+		want []string
+	}{
+		"absolute and relative": {"Edited /r/internal/a.go, then `internal/b.go`.", []string{"/r/internal/a.go", "internal/b.go"}},
+		"line and anchor":       {"see (docs/x.md#limits) and cmd/main.go:31", []string{"docs/x.md", "cmd/main.go"}},
+		"sentence end":          {"It lives in README.md. Done...", []string{"README.md"}},
+		"plain words":           {"no path here, only words", nil},
+		"handoff path":          {"@/r/.jalon/handoffs/2026-10-10/0847-abcd1234-x.md", []string{"/r/.jalon/handoffs/2026-10-10/0847-abcd1234-x.md"}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := Paths(tt.text); !slices.Equal(got, tt.want) {
+				t.Errorf("Paths(%q) = %q, want %q", tt.text, got, tt.want)
+			}
+		})
 	}
 }
 

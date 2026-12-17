@@ -24,7 +24,8 @@ import (
 // runContextReport prints the offline context report. It reads the Claude Code
 // transcripts only, and never touches the network. To
 // link a handoff resume whose handoff was written outside the window, it reads
-// the Session: line of the handoff file.
+// the Session: line of the handoff file; for the memory across threads, the
+// handoff folder of each project.
 func runContextReport(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("context-report", flag.ContinueOnError)
 	configPath := flags.String("config", config.DefaultPath(), "path to the config file")
@@ -91,6 +92,10 @@ func runContextReport(ctx context.Context, args []string, out io.Writer) error {
 	if *summaryOnly {
 		return nil
 	}
+	roots, folders, err := replayFolders(convs)
+	if err != nil {
+		return err
+	}
 
 	bounds := append(append([]time.Time{since}, cuts...), now)
 	for i := 0; i+1 < len(bounds); i++ {
@@ -103,6 +108,7 @@ func runContextReport(ctx context.Context, args []string, out io.Writer) error {
 		printReturns(out, returns.Between(from, to), params.Advisor.AdviseTokens)
 		printTranscriptPeriod(out, sim.Between(from, to), params)
 		printSubagents(out, ctxreport.SubagentsBetween(convs, params.Advisor.AdviseTokens, from, to), params.Advisor.AdviseTokens)
+		printReplay(out, ctxreport.ReplayBetween(convs, roots, folders, from, to))
 	}
 	return nil
 }

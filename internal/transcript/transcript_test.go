@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -551,6 +552,32 @@ func TestHandoffWritesOfTheMainThread(t *testing.T) {
 	}
 	if len(c.Requests) != 2 || c.Requests[0].CacheRead != 100 {
 		t.Errorf("requests = %+v, want the cache read kept", c.Requests)
+	}
+}
+
+func TestFileUsesOfTheMainThread(t *testing.T) {
+	call := func(ts, tool, key, path string) string {
+		return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"id":"f-%s","content":[{"type":"tool_use","id":"t","name":%q,"input":{%q:%q}}],`+
+			`"usage":{"input_tokens":1,"cache_read_input_tokens":100,"cache_creation_input_tokens":0}}}`, ts, ts, tool, key, path)
+	}
+	long := "/r/" + strings.Repeat("d/", 60) + "f.go"
+	lines := []string{
+		humanText("2026-10-06T08:00:00Z", "go"),
+		call("2026-10-06T08:00:01Z", "Read", "file_path", long),
+		call("2026-10-06T08:00:02Z", "Edit", "file_path", "/r/a.go"),
+		call("2026-10-06T08:00:03Z", "NotebookEdit", "notebook_path", "/r/n.ipynb"),
+		call("2026-10-06T08:00:04Z", "Grep", "path", "/r/a.go"),
+		call("2026-10-06T08:00:05Z", "Bash", "command", "cat /r/b.go"),
+		sidechain(call("2026-10-06T08:00:06Z", "Write", "file_path", "/r/c.go")),
+	}
+	c, err := NewReader().Read("mem", strings.NewReader(strings.Join(lines, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []FileUse{{long, time.Date(2026, 10, 6, 8, 0, 1, 0, time.UTC), false},
+		{"/r/a.go", time.Date(2026, 10, 6, 8, 0, 2, 0, time.UTC), true}, {"/r/n.ipynb", time.Date(2026, 10, 6, 8, 0, 3, 0, time.UTC), true}}
+	if !reflect.DeepEqual(c.Files, want) {
+		t.Errorf("files = %+v, want the whole path of the file tools of the main thread", c.Files)
 	}
 }
 

@@ -55,6 +55,20 @@ func nameRune(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.'
 }
 
+// Paths are the file paths text cites, absolute or relative, in order: each
+// run of the runes a handoff file name may hold and separators, without the
+// dots that end a sentence, that holds a separator or a dot. A path with a
+// space or a ~ is not read whole.
+func Paths(text string) []string {
+	var out []string
+	for _, p := range strings.FieldsFunc(text, func(r rune) bool { return !nameRune(r) && r != '/' && r != filepath.Separator }) {
+		if p = strings.TrimRight(p, "."); strings.ContainsAny(p, "./"+string(filepath.Separator)) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // In reports whether the mention is in the handoff folder of root.
 func (m Mention) In(root string) bool { return strings.HasSuffix(m.Before, root) }
 
