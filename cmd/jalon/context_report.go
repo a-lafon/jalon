@@ -92,10 +92,7 @@ func runContextReport(ctx context.Context, args []string, out io.Writer) error {
 	if *summaryOnly {
 		return nil
 	}
-	roots, folders, err := replayFolders(convs)
-	if err != nil {
-		return err
-	}
+	roots, folders := replayFolders(convs)
 
 	bounds := append(append([]time.Time{since}, cuts...), now)
 	for i := 0; i+1 < len(bounds); i++ {

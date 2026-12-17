@@ -44,6 +44,10 @@ type ReplayProject struct {
 	// Stale is the pointers whose file a transcript of the project changed
 	// between the handoff's time and the conversation's start.
 	Stale int
+	// Files counts the pointers by the file they name, by its path from the
+	// root: a file many handoffs cite and many conversations read, such as a
+	// README, makes many pointers by itself.
+	Files map[string]int
 }
 
 // handoffName is a handoff name with its time and thread: a day folder or a
@@ -138,6 +142,10 @@ func ReplayBetween(convs []transcript.Conversation, roots []string, folders map[
 					continue
 				}
 				n++
+				if p.Files == nil {
+					p.Files = map[string]int{}
+				}
+				p.Files[f]++
 				if slices.ContainsFunc(edits[root][f], func(t time.Time) bool { return t.After(h.time) && t.Before(start) }) {
 					stale++
 				}

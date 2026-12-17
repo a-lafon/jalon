@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/a-lafon/jalon/internal/cli"
@@ -16,8 +17,10 @@ import (
 
 // replayFolders finds the project root of each conversation, as the hook does
 // from its working directory, "" when it has none, and reads the handoff
-// folder of each root. Nothing else is read.
-func replayFolders(convs []transcript.Conversation) ([]string, map[string]ctxreport.Folder, error) {
+// folder of each root. Nothing else is read. A folder that cannot be listed
+// counts as none and a handoff that cannot be read is left out: this section
+// is no reason to fail the report.
+func replayFolders(convs []transcript.Conversation) ([]string, map[string]ctxreport.Folder) {
 	roots := make([]string, len(convs))
 	folders := map[string]ctxreport.Folder{}
 	for i, c := range convs {
@@ -30,29 +33,29 @@ func replayFolders(convs []transcript.Conversation) ([]string, map[string]ctxrep
 			continue
 		}
 		folder := filepath.Join(root, ".jalon", "handoffs")
-		st, err := os.Stat(folder)
-		if err != nil || !st.IsDir() {
+		names, err := listHandoffs(folder)
+		if st, statErr := os.Stat(folder); statErr != nil || !st.IsDir() || err != nil {
 			folders[root] = ctxreport.Folder{}
 			continue
-		}
-		names, err := listHandoffs(folder)
-		if err != nil {
-			return nil, nil, err
 		}
 		f := ctxreport.Folder{Exists: true}
 		for _, n := range names {
 			path := filepath.Join(folder, n)
 			text, err := os.ReadFile(path)
 			if err != nil {
-				return nil, nil, err
+				continue
 			}
 			f.Handoffs = append(f.Handoffs, ctxreport.HandoffFile{Name: n, Follows: relHandoff(folder, followsOf(path)),
 				Session: handoff.SessionOf(path), Text: string(text)})
 		}
 		folders[root] = f
 	}
-	return roots, folders, nil
+	return roots, folders
 }
+
+// maxPointed is the number of files the section names, those the most
+// pointers name.
+const maxPointed = 3
 
 // printReplay prints, for the conversations that started in a period, what the
 // handoffs of other threads of their project held about the files they touched.
@@ -63,7 +66,9 @@ func printReplay(out io.Writer, ps []ctxreport.ReplayProject) {
 		return
 	}
 	var all ctxreport.ReplayProject
-	noFolder := 0
+	// named sums the pointers by file path, whatever the project, and files
+	// counts the files they name, a path once per project.
+	noFolder, files, named := 0, 0, map[string]int{}
 	for _, p := range ps {
 		if !p.Folder {
 			noFolder += p.Conversations
@@ -73,6 +78,10 @@ func printReplay(out io.Writer, ps []ctxreport.ReplayProject) {
 		all.Pointers = append(all.Pointers, p.Pointers...)
 		all.Handoffs = append(all.Handoffs, p.Handoffs...)
 		all.Stale += p.Stale
+		files += len(p.Files)
+		for f, n := range p.Files {
+			named[f] += n
+		}
 	}
 	fmt.Fprintf(out, "  %s you typed in started in this period in a project with a handoff folder, %d in one with none, left out\n",
 		cli.Plural(all.Conversations, "conversation"), noFolder)
@@ -85,6 +94,23 @@ func printReplay(out io.Writer, ps []ctxreport.ReplayProject) {
 		fmt.Fprintf(out, "  for those: p50 %s from p50 %s; %s of the %s stale, their file changed since the handoff\n",
 			cli.Plural(int(median(all.Pointers)), "pointer"), cli.Plural(int(median(all.Handoffs)), "handoff"),
 			cli.PercentOf(float64(all.Stale)/float64(n)), cli.Plural(n, "pointer"))
+		paths := make([]string, 0, len(named))
+		for f := range named {
+			paths = append(paths, f)
+		}
+		sort.Slice(paths, func(i, j int) bool {
+			if named[paths[i]] != named[paths[j]] {
+				return named[paths[i]] > named[paths[j]]
+			}
+			return paths[i] < paths[j]
+		})
+		top, most := 0, make([]string, 0, maxPointed)
+		for _, f := range paths[:min(len(paths), maxPointed)] {
+			top += named[f]
+			most = append(most, fmt.Sprintf("%s %d", f, named[f]))
+		}
+		fmt.Fprintf(out, "  they name %s; the %d named most make %s of the pointers: %s\n",
+			cli.Plural(files, "file"), len(most), cli.PercentOf(float64(top)/float64(n)), strings.Join(most, ", "))
 	}
 	sort.SliceStable(ps, func(i, j int) bool { return ps[i].Conversations > ps[j].Conversations })
 	home, _ := os.UserHomeDir()

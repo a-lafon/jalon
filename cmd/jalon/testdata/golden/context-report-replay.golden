@@ -3,6 +3,7 @@ Memory across threads (transcripts, handoff folders)
   5 conversations you typed in started in this period in a project with a handoff folder, 2 in one with none, left out
   3 (60%) would have received a pointer: a handoff of another thread of their project, written before they started, that cites a file they read or changed
   for those: p50 3 pointers from p50 2 handoffs; 25% of the 12 pointers stale, their file changed since the handoff
+  they name 4 files; the 3 named most make 92% of the pointers: README.md 7, docs/b.md 2, internal/a.go 2
   by project, most conversations first:
     /work/a  4 conversations  3 with a pointer (75%)  p50 3 pointers  25% stale
     /work/b  2 conversations  no handoff folder

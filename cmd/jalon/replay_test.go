@@ -16,7 +16,8 @@ import (
 func TestGoldenReplay(t *testing.T) {
 	ps := []ctxreport.ReplayProject{
 		{Root: "/work/b", Conversations: 2},
-		{Root: "/work/a", Folder: true, Conversations: 4, Pointers: []int{1, 3, 8}, Handoffs: []int{1, 2, 2}, Stale: 3},
+		{Root: "/work/a", Folder: true, Conversations: 4, Pointers: []int{1, 3, 8}, Handoffs: []int{1, 2, 2}, Stale: 3,
+			Files: map[string]int{"README.md": 7, "internal/a.go": 2, "docs/b.md": 2, "cmd/c.go": 1}},
 		{Root: "/work/c", Folder: true, Conversations: 1},
 	}
 	var out bytes.Buffer
@@ -73,6 +74,7 @@ func TestContextReportReplaysTheHandoffsOfOtherThreads(t *testing.T) {
 		"1 conversation you typed in started in this period in a project with a handoff folder, 1 in one with none, left out",
 		"1 (100%) would have received a pointer",
 		"for those: p50 2 pointers from p50 1 handoff; 50% of the 2 pointers stale",
+		"they name 2 files; the 2 named most make 100% of the pointers: docs/b.md 1, internal/a.go 1",
 		root + "   1 conversation  1 with a pointer (100%)  p50 2 pointers  50% stale",
 		plain + "  1 conversation  no handoff folder",
 	} {

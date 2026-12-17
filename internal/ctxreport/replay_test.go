@@ -70,6 +70,16 @@ func TestReplayBetween(t *testing.T) {
 			if !slices.Equal(got[0].Pointers, tt.pointers) || got[0].Stale != tt.stale {
 				t.Errorf("pointers %v stale %d, want %v and %d", got[0].Pointers, got[0].Stale, tt.pointers, tt.stale)
 			}
+			byFile, total := 0, 0
+			for _, n := range got[0].Files {
+				byFile += n
+			}
+			for _, n := range tt.pointers {
+				total += n
+			}
+			if byFile != total {
+				t.Errorf("pointers by file %v sum to %d, want %d", got[0].Files, byFile, total)
+			}
 		})
 	}
 }
